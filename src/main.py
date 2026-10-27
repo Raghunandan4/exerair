@@ -1,10 +1,13 @@
 import flet as ft
 
-from exerair.ui.screens.auth.welcome import welcome_view
+from exerair.core.storage import init_db
+from exerair.ui.router import Navigator
+from exerair.ui.state import AppState
 from exerair.ui.theme import tokens as t
 
 
 def main(page: ft.Page):
+    init_db()
     page.title = "ExerAir"
     page.padding = 0
     page.spacing = 0
@@ -14,16 +17,7 @@ def main(page: ft.Page):
     page.window.width = 390
     page.window.height = 844
 
-    def note(text):
-        page.show_dialog(ft.SnackBar(content=ft.Text(text)))
-
-    page.add(
-        welcome_view(
-            page,
-            on_signup=lambda e: note("Signup screen comes in step 3"),
-            on_login=lambda e: note("Login screen comes in step 3"),
-        )
-    )
+    Navigator(page, AppState()).welcome()
 
 
 ft.run(main)
