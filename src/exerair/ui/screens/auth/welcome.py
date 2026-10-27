@@ -37,9 +37,12 @@ async def _pulse(rings: list):
     big = False
     while True:
         big = not big
-        for i, ring in enumerate(rings):
-            ring.scale = (1.10 + 0.07 * i) if big else 1.0
-            ring.update()
+        try:
+            for i, ring in enumerate(rings):
+                ring.scale = (1.10 + 0.07 * i) if big else 1.0
+                ring.update()
+        except Exception:
+            return
         await asyncio.sleep(1.8)
 
 
