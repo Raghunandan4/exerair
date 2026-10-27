@@ -12,9 +12,10 @@ def main(page: ft.Page):
         ft.Column(
             [
                 ft.Text("ExerAir", size=36, weight=ft.FontWeight.BOLD, color=t.MAROON),
-                ft.Text("Breathe. Train. Track.", size=18, color=t.TEXT),
+                ft.Text("Level up your breathing game.", size=18, color=t.TEXT),
                 ft.Button("Get started"),
             ],
+            expand=True,
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         )
