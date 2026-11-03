@@ -5,7 +5,7 @@ from exerair.services import auth
 
 @pytest.fixture(autouse=True)
 def tmp_db(tmp_path, monkeypatch):
-    monkeypatch.setenv("FLET_APP_STORAGE_DATA", str(tmp_path))
+    monkeypatch.setenv("EXERAIR_DB_DIR", str(tmp_path))
 
 
 def test_signup_and_login():

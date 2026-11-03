@@ -32,10 +32,21 @@ def primary_button(label: str, on_click) -> ft.Button:
 
 
 class ChoiceChips:
-    """Single-select chips: options = [(key, label), ...]"""
+    """Single-select chips: options = [(key, label), ...]. Colors are themeable."""
 
-    def __init__(self, options, value):
+    def __init__(
+        self,
+        options,
+        value,
+        on_bg=t.GOLD,
+        on_fg=t.MAROON_DARK,
+        off_bg=None,
+        off_fg=t.WHITE,
+    ):
         self.value = value
+        self._on_bg, self._on_fg = on_bg, on_fg
+        self._off_bg = off_bg or ft.Colors.with_opacity(0.15, t.WHITE)
+        self._off_fg = off_fg
         self._chips = {}
         for key, label in options:
             chip = ft.Container(
@@ -56,5 +67,5 @@ class ChoiceChips:
     def _paint(self):
         for key, chip in self._chips.items():
             on = key == self.value
-            chip.bgcolor = t.GOLD if on else ft.Colors.with_opacity(0.15, t.WHITE)
-            chip.content.color = t.MAROON_DARK if on else t.WHITE
+            chip.bgcolor = self._on_bg if on else self._off_bg
+            chip.content.color = self._on_fg if on else self._off_fg
