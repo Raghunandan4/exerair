@@ -17,7 +17,11 @@ CREATE TABLE IF NOT EXISTS users (
 
 
 def db_path() -> Path:
-    base = os.getenv("FLET_APP_STORAGE_DATA") or str(Path.cwd() / "data")
+    base = (
+        os.getenv("EXERAIR_DB_DIR")
+        or os.getenv("FLET_APP_STORAGE_DATA")
+        or str(Path.cwd() / "data")
+    )
     folder = Path(base)
     folder.mkdir(parents=True, exist_ok=True)
     return folder / "exerair.db"
