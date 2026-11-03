@@ -36,3 +36,11 @@ def test_trophies_for_a_perfect_week():
 def test_summary_has_points_and_latest():
     s = T.summarize(T.evaluate(make(range(7))))
     assert s.points > 0 and s.unlocked >= 6 and s.latest is not None
+
+
+def test_bucket_per_mode_goal_days():
+    days = make([0, 1], mip=30, mep=10)
+    b = H.build_buckets("week", days, TODAY)
+    assert sum(x.mip_days for x in b) == 2
+    assert sum(x.mep_days for x in b) == 0
+    assert sum(x.goal_days for x in b) == 0

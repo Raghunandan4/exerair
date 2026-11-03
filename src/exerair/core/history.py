@@ -99,11 +99,13 @@ class Bucket:
     mip_peak: float
     mep_peak: float
     goal_days: int
+    mip_days: int
+    mep_days: int
     days: int
 
 
 def _bucket(label, tip, start, end, days_map) -> Bucket:
-    mip = mep = hits = 0
+    mip = mep = hits = mip_hits = mep_hits = 0
     mp = ep = 0.0
     d = start
     while d <= end:
@@ -114,9 +116,11 @@ def _bucket(label, tip, start, end, days_map) -> Bucket:
             mp = max(mp, s.mip_peak)
             ep = max(ep, s.mep_peak)
             hits += 1 if s.both_hit else 0
+            mip_hits += 1 if s.mip_hit else 0
+            mep_hits += 1 if s.mep_hit else 0
         d += timedelta(days=1)
     n = (end - start).days + 1
-    return Bucket(label, tip, start, end, mip, mep, DAILY_GOAL_REPS * n, mp, ep, hits, n)
+    return Bucket(label, tip, start, end, mip, mep, DAILY_GOAL_REPS * n, mp, ep, hits, mip_hits, mep_hits, n)
 
 
 def month_start(d: date) -> date:

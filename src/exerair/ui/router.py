@@ -7,6 +7,7 @@ from exerair.ui.screens.dashboard import dashboard_view
 from exerair.ui.screens.history.overview import history_view
 from exerair.ui.screens.history.trophies import trophies_view
 from exerair.ui.screens.profile import profile_view
+from exerair.ui.screens.training.connect import connect_view
 from exerair.ui.state import AppState
 
 
@@ -43,6 +44,10 @@ class Navigator:
     def trophies(self, e=None):
         self._show(trophies_view(self))
 
+    def training(self, mode: str):
+        self._show(connect_view(self, mode))
+
     def logout(self, e=None):
         self.state.user = None
+        self.state.link = None
         self.welcome()

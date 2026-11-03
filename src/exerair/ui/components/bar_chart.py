@@ -4,13 +4,38 @@ import flet as ft
 
 
 class GroupedBarChart:
-    """Two bars (inhale, exhale) per bucket, a goal tick per bucket, animated growth."""
+    """Inhale/exhale bars per bucket (either or both), a goal tick per bucket, animated growth."""
 
-    def __init__(self, buckets, *, width, height, mip_color, mep_color, tick_color, text_color, label_every=1):
+    def __init__(
+        self,
+        buckets,
+        *,
+        width,
+        height,
+        mip_color,
+        mep_color,
+        tick_color,
+        text_color,
+        label_every=1,
+        show_mip=True,
+        show_mep=True,
+    ):
+        series = []
+        if show_mip:
+            series.append(("mip", mip_color, "inhale"))
+        if show_mep:
+            series.append(("mep", mep_color, "exhale"))
+        if not series:
+            series = [("mip", mip_color, "inhale"), ("mep", mep_color, "exhale")]
+
         n = max(len(buckets), 1)
         slot = width / n
-        bar_w = max(3.0, slot * 0.34)
-        top = max([max(b.mip, b.mep, b.goal) for b in buckets] + [1]) * 1.1
+        bar_w = max(3.0, slot * (0.34 if len(series) == 2 else 0.6))
+
+        def val(b, key):
+            return b.mip if key == "mip" else b.mep
+
+        top = max([max([val(b, k) for k, _, _ in series] + [b.goal]) for b in buckets] + [1]) * 1.1
         anim = ft.Animation(700, ft.AnimationCurve.EASE_OUT)
         self._targets = []
         groups = []
@@ -25,14 +50,17 @@ class GroupedBarChart:
             )
 
         for b in buckets:
-            mi, me = mk(mip_color), mk(mep_color)
-            self._targets += [(mi, b.mip / top * height), (me, b.mep / top * height)]
-            tick_y = b.goal / top * height
+            bars = []
+            for key, color, _ in series:
+                bar = mk(color)
+                bars.append(bar)
+                self._targets.append((bar, val(b, key) / top * height))
+            tip = ", ".join(f"{name} {val(b, key)}" for key, _, name in series)
             groups.append(
                 ft.Container(
                     width=slot,
                     height=height,
-                    tooltip=f"{b.tip}: inhale {b.mip}, exhale {b.mep} reps",
+                    tooltip=f"{b.tip}: {tip} reps",
                     content=ft.Stack(
                         [
                             ft.Container(
@@ -40,14 +68,20 @@ class GroupedBarChart:
                                 height=height,
                                 alignment=ft.Alignment.BOTTOM_CENTER,
                                 content=ft.Row(
-                                    [mi, me],
+                                    bars,
                                     spacing=1,
                                     tight=True,
                                     alignment=ft.MainAxisAlignment.CENTER,
                                     vertical_alignment=ft.CrossAxisAlignment.END,
                                 ),
                             ),
-                            ft.Container(width=slot * 0.9, height=2, bgcolor=tick_color, left=slot * 0.05, bottom=tick_y),
+                            ft.Container(
+                                width=slot * 0.9,
+                                height=2,
+                                bgcolor=tick_color,
+                                left=slot * 0.05,
+                                bottom=b.goal / top * height,
+                            ),
                         ],
                         width=slot,
                         height=height,

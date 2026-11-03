@@ -217,8 +217,8 @@ def _patient_view(nav) -> ft.Control:
         )
 
     tiles = [
-        tile(ft.Icons.AIR, "Inhale training", 0, "Inhale training: step 5-6"),
-        tile(ft.Icons.AIR, "Exhale training", 1, "Exhale training: step 5-6"),
+        tile(ft.Icons.AIR, "Inhale training", 0, lambda e: nav.training("mip")),
+        tile(ft.Icons.AIR, "Exhale training", 1, lambda e: nav.training("mep")),
         tile(ft.Icons.INSIGHTS, "History", 2, nav.history),
         tile(ft.Icons.MEDICAL_SERVICES, "Consult a clinic", 3, "Consult flow: step 8"),
     ]
