@@ -83,10 +83,43 @@ def history_view(nav) -> ft.Control:
 
     # ---- switchable chart + stats ----
     area = ft.Container()
+    show = {"mip": True, "mep": True}
+    current = {"period": "week"}
+    toggles = {}
+
+    def style_toggle(key):
+        color = p.mip_color if key == "mip" else p.mep_color
+        chip = toggles[key]
+        on = show[key]
+        chip.bgcolor = color if on else None
+        chip.border = ft.Border.all(2, color)
+        chip.content.color = "#FFFFFF" if on else color
+
+    def toggle(key):
+        other = "mep" if key == "mip" else "mip"
+        if show[key] and not show[other]:
+            nav.toast("Keep at least one series on")
+            return
+        show[key] = not show[key]
+        style_toggle(key)
+        toggles[key].update()
+        render(current["period"])
+
+    for key, label in (("mip", "Inhale (MIP)"), ("mep", "Exhale (MEP)")):
+        toggles[key] = ft.Container(
+            padding=ft.Padding.symmetric(vertical=8, horizontal=14),
+            border_radius=ft.BorderRadius.all(20),
+            content=ft.Text(label, size=sz(13), weight=ft.FontWeight.W_700),
+            on_click=lambda e, k=key: toggle(k),
+        )
+        style_toggle(key)
+    toggle_row = ft.Row(list(toggles.values()), spacing=8)
 
     def render(period: str, update: bool = True):
+        current["period"] = period
         data = get_history(user.id, period)
         b = data.buckets
+        sm, se = show["mip"], show["mep"]
         every = {"week": 1, "month": 5, "year": 1}.get(period, max(1, len(b) // 6))
         chart = GroupedBarChart(
             b,
@@ -97,23 +130,38 @@ def history_view(nav) -> ft.Control:
             tick_color=tick,
             text_color=p.muted,
             label_every=every,
+            show_mip=sm,
+            show_mep=se,
         )
-        total = sum(x.mip + x.mep for x in b)
-        hit = sum(x.goal_days for x in b)
         span = sum(x.days for x in b)
+        total = sum((x.mip if sm else 0) + (x.mep if se else 0) for x in b)
+        if sm and se:
+            hit, hit_label = sum(x.goal_days for x in b), "Days both rings closed"
+        elif sm:
+            hit, hit_label = sum(x.mip_days for x in b), "Days inhale goal hit"
+        else:
+            hit, hit_label = sum(x.mep_days for x in b), "Days exhale goal hit"
+
         bm = max([x.mip_peak for x in b] + [0])
         be = max([x.mep_peak for x in b] + [0])
+        best_tiles = []
+        if sm:
+            best_tiles.append(stat("Best inhale", f"{bm:.0f} cmH\u2082O" if bm else "-"))
+        if se:
+            best_tiles.append(stat("Best exhale", f"{be:.0f} cmH\u2082O" if be else "-"))
+        if len(best_tiles) == 1:
+            best_tiles.append(stat("Avg reps / day", f"{total / span:.0f}" if span else "-"))
 
-        legend = ft.Row(
-            [
-                dot(p.mip_color, "Inhale"),
-                dot(p.mep_color, "Exhale"),
-                ft.Row(
-                    [ft.Container(width=14, height=3, bgcolor=tick), ft.Text("Goal", size=sz(11), color=p.muted)],
-                    spacing=5,
-                ),
-            ],
-            spacing=14,
+        legend_items = []
+        if sm:
+            legend_items.append(dot(p.mip_color, "Inhale"))
+        if se:
+            legend_items.append(dot(p.mep_color, "Exhale"))
+        legend_items.append(
+            ft.Row(
+                [ft.Container(width=14, height=3, bgcolor=tick), ft.Text("Goal", size=sz(11), color=p.muted)],
+                spacing=5,
+            )
         )
         extra = []
         if data.records.sessions == 0:
@@ -128,21 +176,15 @@ def history_view(nav) -> ft.Control:
             [
                 title("Training volume"),
                 ft.Text(f"Reps at target pressure \u00b7 {SUBTITLE[period]}", size=sz(12), color=p.muted),
-                legend,
+                ft.Row(legend_items, spacing=14),
                 chart.control,
                 *extra,
             ]
         )
         stats = ft.Column(
             [
-                ft.Row([stat("Total reps", f"{total:,}"), stat("Days both rings closed", f"{hit} / {span}")], spacing=12),
-                ft.Row(
-                    [
-                        stat("Best inhale", f"{bm:.0f} cmH\u2082O" if bm else "-"),
-                        stat("Best exhale", f"{be:.0f} cmH\u2082O" if be else "-"),
-                    ],
-                    spacing=12,
-                ),
+                ft.Row([stat("Total reps", f"{total:,}"), stat(hit_label, f"{hit} / {span}")], spacing=12),
+                ft.Row(best_tiles, spacing=12),
             ],
             spacing=12,
         )
@@ -233,7 +275,7 @@ def history_view(nav) -> ft.Control:
     )
 
     body = ft.Column(
-        [header, tabs.control, area, goals_card, records_card, trophies_tile, ft.Container(height=12)],
+        [header, tabs.control, toggle_row, area, goals_card, records_card, trophies_tile, ft.Container(height=12)],
         expand=True,
         scroll=ft.ScrollMode.AUTO,
         spacing=14,
