@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from exerair.core.storage import db_path, init_db
+from exerair.core.storage import MIGRATIONS, db_path, init_db
 from exerair.services import auth, profile
 
 
@@ -72,4 +72,5 @@ def test_migrates_old_database():
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     conn.close()
-    assert "user_profiles" in tables and version == 2
+    assert "user_profiles" in tables
+    assert version == max(MIGRATIONS)

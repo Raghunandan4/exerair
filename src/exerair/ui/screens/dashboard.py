@@ -1,6 +1,7 @@
 import flet as ft
 
-from exerair.core.targets import today_progress
+from exerair.services.history import sync_trophies, today_progress, trophy_summary
+from exerair.ui.components.trophy import announce_trophies, trophy_highlight
 from exerair.services.profile import get_profile
 from exerair.ui.components.avatar import avatar
 from exerair.ui.components.rings import ActivityRings
@@ -211,14 +212,14 @@ def _patient_view(nav) -> ft.Control:
             border=None if filled else border,
             border_radius=ft.BorderRadius.all(p.radius),
             padding=16,
-            on_click=toast(msg),
+            on_click=msg if callable(msg) else toast(msg),
             content=inner,
         )
 
     tiles = [
         tile(ft.Icons.AIR, "Inhale training", 0, "Inhale training: step 5-6"),
         tile(ft.Icons.AIR, "Exhale training", 1, "Exhale training: step 5-6"),
-        tile(ft.Icons.INSIGHTS, "History", 2, "History: step 7"),
+        tile(ft.Icons.INSIGHTS, "History", 2, nav.history),
         tile(ft.Icons.MEDICAL_SERVICES, "Consult a clinic", 3, "Consult flow: step 8"),
     ]
     if p.grid:
@@ -226,8 +227,13 @@ def _patient_view(nav) -> ft.Control:
     else:
         menu = ft.Column(tiles, spacing=12)
 
+    new_trophies = sync_trophies(user.id)
+    trophy_card = trophy_highlight(page, p, trophy_summary(user.id), nav.trophies)
+    if new_trophies:
+        announce_trophies(nav, new_trophies)
+
     body = ft.Column(
-        [header, progress_card, menu],
+        [header, progress_card, trophy_card, menu],
         expand=True,
         scroll=ft.ScrollMode.AUTO,
         spacing=18,

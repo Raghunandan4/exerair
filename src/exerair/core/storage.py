@@ -26,10 +26,35 @@ CREATE TABLE IF NOT EXISTS user_profiles (
 )
 """
 
+SESSIONS_V3 = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('mip', 'mep')),
+    reps INTEGER NOT NULL CHECK (reps >= 0),
+    peak_cmh2o REAL NOT NULL DEFAULT 0,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+SESSIONS_IDX_V3 = "CREATE INDEX IF NOT EXISTS idx_sessions_user_day ON sessions (user_id, day)"
+
+TROPHIES_V3 = """
+CREATE TABLE IF NOT EXISTS user_trophies (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    trophy_key TEXT NOT NULL,
+    unlocked_on TEXT NOT NULL,
+    PRIMARY KEY (user_id, trophy_key)
+)
+"""
+
 # version -> statements. Never edit an old entry; add a new version instead.
 MIGRATIONS = {
     1: [USERS_V1],
     2: ["ALTER TABLE users ADD COLUMN updated_at TEXT", PROFILES_V2],
+    3: [SESSIONS_V3, SESSIONS_IDX_V3, TROPHIES_V3],
 }
 
 
