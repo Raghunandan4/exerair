@@ -1,6 +1,8 @@
 import flet as ft
 
 from exerair.core.targets import today_progress
+from exerair.services.profile import get_profile
+from exerair.ui.components.avatar import avatar
 from exerair.ui.components.rings import ActivityRings
 from exerair.ui.components.rounded_bar import RoundedBar
 from exerair.ui.screens.moderator_home import moderator_view
@@ -75,7 +77,7 @@ def _patient_view(nav) -> ft.Control:
             )
         )
     header_items.append(
-        ft.IconButton(icon=ft.Icons.LOGOUT, icon_color=p.header_text, on_click=nav.logout)
+        avatar(user.name, get_profile(user.id).avatar_color, 48, on_click=nav.profile)
     )
     header = ft.Row(header_items, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
