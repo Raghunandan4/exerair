@@ -1,3 +1,5 @@
+import asyncio
+
 import flet as ft
 
 from exerair.core.source import MockDeviceLink
@@ -23,9 +25,11 @@ def connect_view(nav, mode: str) -> ft.Control:
     p = profile_for(user.age_band, dark=nav.is_dark())
     title_text, short = MODES[mode]
     accent = p.mip_color if mode == "mip" else p.mep_color
+    other = p.mep_color if mode == "mip" else p.mip_color
     if nav.state.link is None:
         nav.state.link = MockDeviceLink()
     link = nav.state.link
+    alive = {"v": True}
 
     def sz(x):
         return x * p.text_scale
@@ -37,15 +41,55 @@ def connect_view(nav, mode: str) -> ft.Control:
         "", size=sz(14), color=ft.Colors.with_opacity(0.85, p.header_text), text_align=ft.TextAlign.CENTER
     )
 
-    # shown only while connected; nothing starts until the user presses it
-    jump_btn = ft.Button(
-        content="Level up your breathing game",
-        bgcolor=accent,
-        color="#FFFFFF",
-        height=p.button_height,
-        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=28)),
+    def leave(e=None):
+        alive["v"] = False
+        nav.home()
+
+    def go_intro(e=None):
+        alive["v"] = False
+        nav.session_intro(mode)
+
+    # ---- primary button: shown only while connected; nothing starts until it is pressed ----
+    jump_btn = ft.Container(
+        height=p.button_height + 8,
         visible=False,
-        on_click=lambda e: nav.session_intro(mode),
+        scale=1.0,
+        animate_scale=ft.Animation(1100, ft.AnimationCurve.EASE_IN_OUT),
+        border_radius=ft.BorderRadius.all(34),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=[accent, other]
+        ),
+        shadow=ft.BoxShadow(
+            spread_radius=1,
+            blur_radius=22,
+            color=ft.Colors.with_opacity(0.55, accent),
+            offset=ft.Offset(0, 6),
+        ),
+        padding=ft.Padding.symmetric(horizontal=14),
+        on_click=go_intro,
+        content=ft.Row(
+            [
+                ft.Container(
+                    width=40,
+                    height=40,
+                    border_radius=ft.BorderRadius.all(20),
+                    bgcolor=ft.Colors.with_opacity(0.25, "#FFFFFF"),
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Icon(ft.Icons.ROCKET_LAUNCH, color="#FFFFFF", size=22),
+                ),
+                ft.Text(
+                    "Level up your breathing game",
+                    size=sz(15),
+                    weight=ft.FontWeight.W_800,
+                    color="#FFFFFF",
+                    text_align=ft.TextAlign.CENTER,
+                    expand=True,
+                ),
+                ft.Icon(ft.Icons.KEYBOARD_DOUBLE_ARROW_RIGHT, color="#FFFFFF", size=24),
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+        ),
     )
     not_ready_btn = ft.Container(
         height=p.button_height,
@@ -111,9 +155,24 @@ def connect_view(nav, mode: str) -> ft.Control:
     not_ready_btn.on_click = confirm_disconnect
     apply(orb.state, update=False)
 
+    async def pulse():
+        """Slow breathing pulse on the main button while it is visible."""
+        big = False
+        try:
+            while alive["v"]:
+                await asyncio.sleep(1.1)
+                if jump_btn.visible:
+                    big = not big
+                    jump_btn.scale = 1.035 if big else 1.0
+                    jump_btn.update()
+        except Exception:
+            return
+
+    page.run_task(pulse)
+
     header = ft.Row(
         [
-            ft.IconButton(icon=ft.Icons.ARROW_BACK, icon_color=p.header_text, on_click=nav.home),
+            ft.IconButton(icon=ft.Icons.ARROW_BACK, icon_color=p.header_text, on_click=leave),
             ft.Text(title_text, size=sz(24), weight=ft.FontWeight.W_800, color=p.header_text),
         ]
     )

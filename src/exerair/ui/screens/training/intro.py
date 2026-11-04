@@ -206,9 +206,9 @@ def intro_view(nav, mode: str) -> ft.Control:
 
             if not alive["v"]:
                 return
-            stage.content = title_page()
-            stage.update()
-            await blink()
+            await asyncio.sleep(0.3)
+            if alive["v"]:
+                nav.game_menu(mode)
         except Exception:
             return
 

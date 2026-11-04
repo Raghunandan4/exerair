@@ -1,54 +1,34 @@
+from datetime import datetime
+
 import flet as ft
 
-from exerair.services.auth import AuthError
-from exerair.services.profile import (
-    AVATAR_COLORS,
-    change_email,
-    change_password,
-    get_profile,
-    set_theme_mode,
-    update_profile,
-)
+from exerair.services.history import get_history, trophy_summary
+from exerair.services.profile import get_profile, member_since
 from exerair.ui.components.avatar import avatar
-from exerair.ui.components.inputs import ChoiceChips
-from exerair.ui.components.tabs import SegTabs
-from exerair.ui.theme import tokens as t
 from exerair.ui.theme.profiles import profile_for
+
+AGE_LABEL = {"child": "Under 13", "adult": "13 - 64", "senior": "65+"}
+
+
+def _fmt_time(seconds: int) -> str:
+    h, m = divmod(seconds // 60, 60)
+    return f"{h}h {m}m"
 
 
 def profile_view(nav) -> ft.Control:
+    """Read-only view of the current user. Editing lives in Settings."""
     user = nav.state.user
-    data = get_profile(user.id)
     p = profile_for(user.age_band, dark=nav.is_dark())
-    dark = nav.is_dark()
-    err_color = "#FF8A80" if dark else "#C62828"
-    fill = "#252B45" if dark else ("#F3EEFF" if p.key == "child" else "#FFFFFF")
+    data = get_profile(user.id)
+    rec = get_history(user.id, "week").records
+    ts = trophy_summary(user.id)
     border = ft.Border.all(1, p.card_border) if p.card_border else None
+
+    since = member_since(user.id)
+    since_txt = datetime.strptime(since, "%Y-%m-%d").strftime("%b %d, %Y") if since else "-"
 
     def sz(x):
         return x * p.text_scale
-
-    def field(label, value="", password=False):
-        return ft.TextField(
-            label=label,
-            value=value or "",
-            password=password,
-            can_reveal_password=password,
-            filled=True,
-            fill_color=fill,
-            color=p.text,
-            label_style=ft.TextStyle(color=p.muted),
-            border_radius=14,
-            border_width=0,
-        )
-
-    def msg():
-        return ft.Text("", size=sz(13), color=err_color, visible=False)
-
-    def fail(ctl, text):
-        ctl.value = text
-        ctl.visible = True
-        ctl.update()
 
     def card(title, controls):
         return ft.Container(
@@ -58,201 +38,84 @@ def profile_view(nav) -> ft.Control:
             padding=18,
             content=ft.Column(
                 [ft.Text(title, size=sz(17), weight=ft.FontWeight.BOLD, color=p.text), *controls],
-                spacing=12,
+                spacing=10,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         )
 
-    def action(label, on_click, color=None):
-        return ft.Button(
-            content=label,
-            bgcolor=color or p.mip_color,
-            color="#FFFFFF",
-            height=p.button_height,
-            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=28)),
-            on_click=on_click,
+    def kv(label, value):
+        return ft.Row(
+            [
+                ft.Text(label, size=sz(13), color=p.muted, expand=True),
+                ft.Text(value, size=sz(13), weight=ft.FontWeight.W_700, color=p.text),
+            ]
         )
 
-    # ---- avatar + color swatches ----
-    chosen = {"color": data.avatar_color}
-    av = avatar(user.name, chosen["color"], 96)
-    swatches = {}
-
-    def paint_swatches():
-        for c, box in swatches.items():
-            box.border = ft.Border.all(3, p.text if c == chosen["color"] else "#00000000")
-
-    def pick(c):
-        chosen["color"] = c
-        av.bgcolor = c
-        paint_swatches()
-        av.update()
-        swatch_row.update()
-
-    for c in AVATAR_COLORS:
-        swatches[c] = ft.Container(
-            width=34,
-            height=34,
-            bgcolor=c,
-            border_radius=ft.BorderRadius.all(17),
-            on_click=lambda e, col=c: pick(col),
+    def pill(text):
+        return ft.Container(
+            padding=ft.Padding.symmetric(vertical=5, horizontal=12),
+            border_radius=ft.BorderRadius.all(14),
+            bgcolor=ft.Colors.with_opacity(0.18, p.header_text),
+            content=ft.Text(text, size=sz(12), weight=ft.FontWeight.W_700, color=p.header_text),
         )
-    paint_swatches()
-    swatch_row = ft.Row(
-        list(swatches.values()), alignment=ft.MainAxisAlignment.CENTER, wrap=True, spacing=8
-    )
-
-    # ---- details card ----
-    name = field("Full name", user.name)
-    phone = field("Phone (optional)", data.phone)
-    height = field("Height in cm (optional)", data.height_cm)
-    weight = field("Weight in kg (optional)", data.weight_kg)
-    age = ChoiceChips(
-        [("child", "Under 13"), ("adult", "13 - 64"), ("senior", "65+")],
-        value=user.age_band,
-        on_bg=p.mip_color,
-        on_fg="#FFFFFF",
-        off_bg=ft.Colors.with_opacity(0.15, p.text),
-        off_fg=p.text,
-    )
-    m1 = msg()
-
-    def save_details(e):
-        try:
-            nav.state.user = update_profile(
-                user.id,
-                name=name.value,
-                age_band=age.value,
-                phone=phone.value,
-                height_cm=height.value,
-                weight_kg=weight.value,
-                avatar_color=chosen["color"],
-            )
-        except AuthError as ex:
-            return fail(m1, str(ex))
-        nav.profile()
-        nav.toast("Profile saved")
-
-    # ---- email card ----
-    new_email = field("New email")
-    email_pw = field("Current password", password=True)
-    m2 = msg()
-
-    def save_email(e):
-        try:
-            nav.state.user = change_email(user.id, email_pw.value, new_email.value)
-        except AuthError as ex:
-            return fail(m2, str(ex))
-        nav.profile()
-        nav.toast("Email updated")
-
-    # ---- password card ----
-    cur_pw = field("Current password", password=True)
-    new_pw = field("New password (8+ characters)", password=True)
-    new_pw2 = field("Confirm new password", password=True)
-    m3 = msg()
-
-    def save_password(e):
-        if (new_pw.value or "") != (new_pw2.value or ""):
-            return fail(m3, "New passwords do not match.")
-        try:
-            change_password(user.id, cur_pw.value, new_pw.value)
-        except AuthError as ex:
-            return fail(m3, str(ex))
-        nav.profile()
-        nav.toast("Password updated")
 
     header = ft.Row(
         [
             ft.IconButton(icon=ft.Icons.ARROW_BACK, icon_color=p.header_text, on_click=nav.home),
-            ft.Text("Profile", size=sz(26), weight=ft.FontWeight.W_800, color=p.header_text),
+            ft.Text("Profile", size=sz(26), weight=ft.FontWeight.W_800, color=p.header_text, expand=True),
+            ft.IconButton(icon=ft.Icons.SETTINGS, icon_color=p.header_text, on_click=nav.settings),
         ]
     )
-    def on_theme(mode):
-        set_theme_mode(user.id, mode)
-        nav.state.theme_mode = mode
-        nav.apply_theme()
-        nav.profile()
-
-    theme_tabs = SegTabs(
-        [("system", "System"), ("light", "Light"), ("dark", "Dark")],
-        nav.state.theme_mode,
-        on_theme,
-        active_bg=p.mip_color,
-        active_fg="#FFFFFF",
-        inactive_fg=p.text,
-        track_bg=ft.Colors.with_opacity(0.12, p.text),
-    )
-    appearance_card = card(
-        "Appearance",
-        [
-            ft.Text("System follows your phone's light or dark setting.", size=sz(12), color=p.muted),
-            theme_tabs.control,
-        ],
-    )
-
     identity = ft.Column(
         [
-            ft.Container(content=av, alignment=ft.Alignment.CENTER),
-            swatch_row,
-            ft.Text(
-                f"{user.email}  \u00b7  {user.role}",
-                size=sz(13),
-                color=p.header_text,
-                text_align=ft.TextAlign.CENTER,
+            ft.Container(content=avatar(user.name, data.avatar_color, 104), alignment=ft.Alignment.CENTER),
+            ft.Text(user.name, size=sz(24), weight=ft.FontWeight.W_800, color=p.header_text, text_align=ft.TextAlign.CENTER),
+            ft.Text(user.email, size=sz(13), color=p.header_text, text_align=ft.TextAlign.CENTER),
+            ft.Row(
+                [pill(user.role.title()), pill(f"Age {AGE_LABEL.get(user.age_band, user.age_band)}")],
+                alignment=ft.MainAxisAlignment.CENTER,
+                spacing=8,
             ),
         ],
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        spacing=10,
+        spacing=8,
     )
-
-    body = ft.Column(
+    details = card(
+        "Details",
         [
-            header,
-            identity,
-            appearance_card,
-            card(
-                "Your details",
-                [
-                    name,
-                    ft.Text("Age group", size=sz(13), color=p.muted),
-                    age.control,
-                    phone,
-                    height,
-                    weight,
-                    m1,
-                    action("Save changes", save_details),
-                ],
-            ),
-            card("Change email", [new_email, email_pw, m2, action("Update email", save_email, p.mep_color)]),
-            card(
-                "Change password",
-                [cur_pw, new_pw, new_pw2, m3, action("Update password", save_password, p.mep_color)],
-            ),
-            ft.Button(
-                content="Log out",
-                bgcolor=t.MAROON,
-                color="#FFFFFF",
-                height=p.button_height,
-                style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=28)),
-                on_click=nav.logout,
-            ),
-            ft.Container(height=12),
+            kv("Phone", data.phone or "-"),
+            kv("Height", f"{data.height_cm} cm" if data.height_cm else "-"),
+            kv("Weight", f"{data.weight_kg:g} kg" if data.weight_kg else "-"),
+            kv("Member since", since_txt),
         ],
+    )
+    stats = card(
+        "Training so far",
+        [
+            kv("Sessions", f"{rec.sessions:,}"),
+            kv("Total reps", f"{rec.total_reps:,}"),
+            kv("Total training time", _fmt_time(rec.seconds)),
+            kv("Longest streak", f"{rec.longest_active} days"),
+            kv("Trophy level", f"{ts.level}  \u00b7  {ts.points} pts  \u00b7  {ts.unlocked}/{ts.total}"),
+        ],
+    )
+    edit_btn = ft.Button(
+        content="Edit in settings",
+        bgcolor=p.mip_color,
+        color="#FFFFFF",
+        height=p.button_height,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=28)),
+        on_click=nav.settings,
+    )
+    body = ft.Column(
+        [header, identity, details, stats, edit_btn, ft.Container(height=12)],
         expand=True,
         scroll=ft.ScrollMode.AUTO,
-        spacing=16,
+        spacing=14,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
-
     if len(p.bg_colors) > 1:
-        bg = {
-            "gradient": ft.LinearGradient(
-                begin=ft.Alignment.TOP_CENTER,
-                end=ft.Alignment.BOTTOM_CENTER,
-                colors=list(p.bg_colors),
-            )
-        }
+        bg = {"gradient": ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER, colors=list(p.bg_colors))}
     else:
         bg = {"bgcolor": p.bg_colors[0]}
     return ft.Container(

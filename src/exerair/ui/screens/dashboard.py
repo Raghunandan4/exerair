@@ -3,6 +3,7 @@ import flet as ft
 from exerair.services.history import sync_trophies, today_progress, trophy_summary
 from exerair.ui.components.trophy import announce_trophies, trophy_highlight
 from exerair.services.profile import get_profile
+from exerair.ui.components.account_menu import show_account_menu
 from exerair.ui.components.avatar import avatar
 from exerair.ui.components.rings import ActivityRings
 from exerair.ui.components.rounded_bar import RoundedBar
@@ -78,7 +79,7 @@ def _patient_view(nav) -> ft.Control:
             )
         )
     header_items.append(
-        avatar(user.name, get_profile(user.id).avatar_color, 48, on_click=nav.profile)
+        avatar(user.name, get_profile(user.id).avatar_color, 48, on_click=lambda e: show_account_menu(nav, p))
     )
     header = ft.Row(header_items, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
