@@ -1,3 +1,5 @@
+import asyncio
+
 import flet as ft
 
 from exerair.core.source import MockDeviceLink
@@ -43,7 +45,7 @@ def connect_view(nav, mode: str) -> ft.Control:
         height=p.button_height,
         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=28)),
         visible=False,
-        on_click=lambda e: nav.toast("The training session screen is the next step"),
+        on_click=lambda e: nav.session_intro(mode),
     )
     disconnect_btn = ft.TextButton(
         content="Disconnect",
@@ -67,6 +69,10 @@ def connect_view(nav, mode: str) -> ft.Control:
             state = "connected" if ok else "failed"
             orb.set_state(state)
             apply(state)
+            if ok:
+                await asyncio.sleep(1.2)
+                if alive["v"] and link.connected:
+                    nav.session_intro(mode)
         except Exception:
             return  # screen was closed while connecting
 
@@ -86,9 +92,26 @@ def connect_view(nav, mode: str) -> ft.Control:
     disconnect_btn.on_click = lambda e: page.run_task(do_disconnect)
     apply(orb.state, update=False)
 
+    alive = {"v": True}
+
+    def leave(e=None):
+        alive["v"] = False
+        nav.home()
+
+    async def auto_start():
+        try:
+            await asyncio.sleep(1.2)
+            if alive["v"] and link.connected:
+                nav.session_intro(mode)
+        except Exception:
+            return
+
+    if link.connected:
+        page.run_task(auto_start)
+
     header = ft.Row(
         [
-            ft.IconButton(icon=ft.Icons.ARROW_BACK, icon_color=p.header_text, on_click=nav.home),
+            ft.IconButton(icon=ft.Icons.ARROW_BACK, icon_color=p.header_text, on_click=leave),
             ft.Text(title_text, size=sz(24), weight=ft.FontWeight.W_800, color=p.header_text),
         ]
     )

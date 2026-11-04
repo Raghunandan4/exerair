@@ -115,3 +115,67 @@ def seed_demo_history(user_id: int, days: int = 400, seed: int | None = None) ->
             rows,
         )
     return len(rows)
+
+
+@dataclass(frozen=True)
+class Highlight:
+    kind: str      # "last" | "best" | "today" | "trophy" | "streak"
+    title: str
+    value: str
+    sub: str
+
+
+def last_session(user_id: int, mode: str):
+    init_db()
+    with db() as conn:
+        r = conn.execute(
+            "SELECT day, reps, peak_cmh2o FROM sessions WHERE user_id = ? AND mode = ? "
+            "ORDER BY day DESC, id DESC LIMIT 1",
+            (user_id, mode),
+        ).fetchone()
+    return None if r is None else (date.fromisoformat(r["day"]), r["reps"], r["peak_cmh2o"])
+
+
+def target_cmh2o(user, mode: str):
+    """70% of the user's best peak for this mode, or None if there is no history yet."""
+    rec = H.compute_records(load_days(user.id))
+    best = rec.best_mip if mode == "mip" else rec.best_mep
+    return round(best * 0.7) if best else None
+
+
+def intro_highlights(user, mode: str) -> list:
+    days = load_days(user.id)
+    today = date.today()
+    rec = H.compute_records(days)
+    name = "inhale" if mode == "mip" else "exhale"
+    out = []
+
+    last = last_session(user.id, mode)
+    if last:
+        d, reps, peak = last
+        out.append(Highlight("last", f"Last {name} session", f"{reps} reps", f"Peak {peak:.0f} cmH\u2082O \u00b7 {d:%b %d}"))
+    else:
+        out.append(Highlight("last", f"Last {name} session", "No sessions yet", "Today sets the first one"))
+
+    best = rec.best_mip if mode == "mip" else rec.best_mep
+    best_day = rec.best_mip_day if mode == "mip" else rec.best_mep_day
+    if best:
+        out.append(Highlight("best", "Personal best", f"{best:.0f} cmH\u2082O", f"{best_day:%b %d, %Y}"))
+    else:
+        out.append(Highlight("best", "Personal best", "-", "Your first session sets it"))
+
+    s = days.get(today)
+    reps = (s.mip_reps if mode == "mip" else s.mep_reps) if s else 0
+    pct = min(100, int(100 * reps / H.DAILY_GOAL_REPS))
+    out.append(Highlight("today", "Today", f"{reps} / {H.DAILY_GOAL_REPS} reps", f"{pct}% of your daily goal"))
+
+    summary = T.summarize(T.evaluate(days))
+    if summary.latest:
+        L = summary.latest
+        out.append(
+            Highlight("trophy", "Latest trophy", L.trophy.name, f"{L.trophy.tier.title()} \u00b7 {L.unlocked_on:%b %d}")
+        )
+    else:
+        n = H.current_streak(days, today, lambda x: x.active)
+        out.append(Highlight("streak", "Training streak", f"{n} days", "Keep it going"))
+    return out
