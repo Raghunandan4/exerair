@@ -69,9 +69,14 @@ def game_view(nav, mode: str) -> ft.Control:
             nav.toast(f"Couldn't exit training: {ex}")
 
     # ================= scene =================
-    scene = fill_overlay(
-        ft.Image(src=sp.get("scene").b64, fit=ft.BoxFit.COVER, filter_quality=ft.FilterQuality.NONE),
-        ft.Alignment.CENTER,
+    scene = ft.Container(
+        left=0, right=0, top=0, bottom=0,
+        content=ft.Image(
+            src=sp.get("scene").b64,
+            fit=ft.BoxFit.COVER,
+            expand=True,
+            filter_quality=ft.FilterQuality.NONE,
+        ),
     )
     torch_l, torch_r = sprite_image("flame_a"), sprite_image("flame_b")
     torches = [
@@ -140,7 +145,7 @@ def game_view(nav, mode: str) -> ft.Control:
                 *torches,
                 layer,
                 fill_overlay(gun_box, ft.Alignment(0, 1.0)),
-                fill_overlay(flash_box, ft.Alignment(0, 0.22)),
+                fill_overlay(flash_box, ft.Alignment(0, 0.12)),
                 cue_overlay,
                 preview_tag,
                 exit_btn,  # last, so nothing sits on top of it
