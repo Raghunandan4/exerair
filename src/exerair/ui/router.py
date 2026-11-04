@@ -4,6 +4,11 @@ from exerair.services.profile import get_profile
 from exerair.ui.screens.auth.login import login_view
 from exerair.ui.screens.auth.signup import signup_view
 from exerair.ui.screens.auth.welcome import welcome_view
+from exerair.ui.screens.consult.assistant import assistant_view
+from exerair.ui.screens.consult.call import call_view
+from exerair.ui.screens.consult.chat import chat_view
+from exerair.ui.screens.consult.home import consult_view
+from exerair.ui.screens.consult.share import share_view
 from exerair.ui.screens.dashboard import dashboard_view
 from exerair.ui.screens.history.overview import history_view
 from exerair.ui.screens.history.trophies import trophies_view
@@ -79,6 +84,21 @@ class Navigator:
 
     def training(self, mode: str):
         self._go(lambda: connect_view(self, mode))
+
+    def consult(self, e=None):
+        self._go(lambda: consult_view(self))
+
+    def share(self, contact_id: str, method: str):
+        self._go(lambda: share_view(self, contact_id, method))
+
+    def chat(self, contact_id: str, share_id: int | None = None):
+        self._go(lambda: chat_view(self, contact_id, share_id))
+
+    def call(self, contact_id: str, mode: str, share_id: int | None = None):
+        self._go(lambda: call_view(self, contact_id, mode, share_id))
+
+    def assistant(self, question: str | None = None):
+        self._go(lambda: assistant_view(self, question))
 
     def logout(self, e=None):
         self.state.user = None
