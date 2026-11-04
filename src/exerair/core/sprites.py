@@ -176,7 +176,7 @@ def _build(name: str) -> tuple:
     if name == "imp":
         return rows_to_pixels(mirror(IMP_HALF), PAL), 5
     if name == "gun":
-        return rows_to_pixels(mirror(GUN_HALF), PAL), 5
+        return rows_to_pixels(mirror(GUN_HALF), PAL), 4
     if name == "flame_a":
         return rows_to_pixels(FLAME_A, PAL), 4
     if name == "flame_b":

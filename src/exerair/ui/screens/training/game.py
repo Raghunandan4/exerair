@@ -18,11 +18,28 @@ MODE = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")
 REPS_PER_KILL = 5
 AMMO_MAX = 10
 HEALTH = 76
-GAUGE_H = 118
-GAUGE_INNER = GAUGE_H - 4
 FRONT_X = -0.85
 FRONT = {"offset": ft.Offset(FRONT_X, 0.0), "scale": 1.0}
 BACK = {"offset": ft.Offset(0.95, -0.2), "scale": 0.62}
+
+# ---- layout budget (logical px). Designed for a normal iPhone in landscape ----
+# iPhone 15: 852 x 393 (about 734 x 372 inside the safe area). The HUD must also fit
+# the shortest common landscape height, so everything below is sized to stay visible.
+MIN_SCREEN_H = 320
+PAD_V = 4
+GAP = 6
+BAR_H = 46
+PANEL_W = 128
+PANEL_PAD = 8
+PANEL_SPACING = 4
+GAUGE_H = 84
+GAUGE_INNER = GAUGE_H - 4
+# title, gauge, value row, "Target 70%", "~80 cmH2O", divider, rep
+PANEL_ROWS = (14, GAUGE_H, 22, 12, 12, 2, 18)
+
+
+def panel_height() -> int:
+    return sum(PANEL_ROWS) + PANEL_SPACING * (len(PANEL_ROWS) - 1) + 2 * PANEL_PAD + 4
 
 
 def mono(text, size=14, color="#FFFFFF", weight=ft.FontWeight.BOLD, **kw):
@@ -118,21 +135,21 @@ def game_view(nav, mode: str) -> ft.Control:
         bgcolor="#0F3D2E",
         border=ft.Border.all(2, "#2DB84D"),
         border_radius=ft.BorderRadius.all(4),
-        padding=ft.Padding.symmetric(vertical=6, horizontal=14),
-        content=mono("RELAX  .  TAKE A SLOW BREATH", 12, "#7CFFB2"),
+        padding=ft.Padding.symmetric(vertical=4, horizontal=10),
+        content=mono("RELAX  .  TAKE A SLOW BREATH", 10, "#7CFFB2"),
     )
-    cue_overlay = ft.Container(left=0, right=0, top=10, alignment=ft.Alignment.CENTER, content=cue)
+    cue_overlay = ft.Container(left=0, right=0, top=6, alignment=ft.Alignment.CENTER, content=cue)
 
     exit_btn = ft.Container(
-        left=8,
-        top=8,
-        padding=ft.Padding.symmetric(vertical=8, horizontal=12),
+        left=6,
+        top=6,
+        padding=ft.Padding.symmetric(vertical=5, horizontal=10),
         bgcolor=ft.Colors.with_opacity(0.75, "#1A0A0C"),
         border=ft.Border.all(2, "#B3121B"),
         on_click=leave,
-        content=ft.Row([ft.Icon(ft.Icons.CLOSE, color="#FF5E5E", size=16), mono("EXIT TRAINING", 12)], spacing=6),
+        content=ft.Row([ft.Icon(ft.Icons.CLOSE, color="#FF5E5E", size=14), mono("EXIT TRAINING", 10)], spacing=5),
     )
-    preview_tag = ft.Container(right=8, top=8, content=mono("UI PREVIEW", 10, GOLD))
+    preview_tag = ft.Container(right=6, top=6, content=mono("UI PREVIEW", 9, GOLD))
 
     viewport = ft.Container(
         expand=True,
@@ -155,46 +172,52 @@ def game_view(nav, mode: str) -> ft.Control:
     )
 
     # ================= right panel: Breath Pressure =================
-    num = mono("0", 20)
+    num = mono("0", 18)
     fill = ft.Container(
         left=0, right=0, bottom=0, height=0, bgcolor=BLOOD,
         animate=ft.Animation(120, ft.AnimationCurve.LINEAR),
     )
     target_line = ft.Container(left=0, right=0, bottom=GAUGE_INNER * 0.7, height=3, bgcolor=BRIGHT)
     gauge = ft.Container(
-        width=46,
+        width=38,
         height=GAUGE_H,
         border=ft.Border.all(2, GOLD),
         border_radius=ft.BorderRadius.all(8),
         bgcolor="#2A0A10",
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=ft.Stack([fill, target_line], width=42, height=GAUGE_INNER),
+        content=ft.Stack([fill, target_line], width=34, height=GAUGE_INNER),
     )
-    rep_txt = mono(f"Rep 0/{REPS_PER_KILL}", 15)
+    rep_txt = mono(f"Rep 0/{REPS_PER_KILL}", 14)
     gauge_col = ft.Column(
         [
             ft.Row([gauge], alignment=ft.MainAxisAlignment.CENTER),
-            ft.Row([num, mono("cmH2O", 10, GOLD)], alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.END, spacing=4),
+            ft.Row(
+                [num, mono("cmH2O", 9, GOLD)],
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.END,
+                spacing=4,
+            ),
         ],
-        spacing=6,
+        spacing=PANEL_SPACING,
     )
     panel = ft.Container(
-        width=150,
-        padding=10,
+        width=PANEL_W,
+        padding=PANEL_PAD,
         bgcolor=PANEL,
         border=ft.Border.all(2, EDGE),
         border_radius=ft.BorderRadius.all(6),
         content=ft.Column(
             [
-                mono("Breath\nPressure", 14, GOLD, text_align=ft.TextAlign.CENTER),
+                mono("Breath Pressure", 11, GOLD, text_align=ft.TextAlign.CENTER),
                 gauge_col,
-                mono("Target 70%", 11, BRIGHT, text_align=ft.TextAlign.CENTER),
-                mono(f"~{target:.0f} cmH2O", 10, GOLD, text_align=ft.TextAlign.CENTER),
+                mono("Target 70%", 10, BRIGHT, text_align=ft.TextAlign.CENTER),
+                mono(f"~{target:.0f} cmH2O", 9, GOLD, text_align=ft.TextAlign.CENTER),
                 ft.Container(height=2, bgcolor=EDGE),
                 ft.Row([rep_txt], alignment=ft.MainAxisAlignment.CENTER),
             ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=6,
+            spacing=PANEL_SPACING,
+            scroll=ft.ScrollMode.AUTO,   # safety net only; the layout budget keeps it visible
         ),
     )
 
@@ -202,48 +225,48 @@ def game_view(nav, mode: str) -> ft.Control:
     hearts_on = round(HEALTH / 20)
     health_panel = ft.Container(
         expand=True,
-        padding=ft.Padding.symmetric(vertical=6, horizontal=12),
+        padding=ft.Padding.symmetric(vertical=4, horizontal=10),
         bgcolor=PANEL,
         border=ft.Border.all(2, EDGE),
         border_radius=ft.BorderRadius.all(6),
         content=ft.Row(
             [
-                ft.Icon(ft.Icons.FAVORITE, color=BLOOD, size=34),
-                ft.Column([mono("Health", 11, GOLD), mono(f"{HEALTH}%", 16)], spacing=0),
+                ft.Icon(ft.Icons.FAVORITE, color=BLOOD, size=26),
+                ft.Column([mono("Health", 10, GOLD), mono(f"{HEALTH}%", 14)], spacing=0),
                 ft.Row(
-                    [ft.Icon(ft.Icons.FAVORITE if i < hearts_on else ft.Icons.FAVORITE_BORDER, color=BLOOD, size=16) for i in range(5)],
+                    [ft.Icon(ft.Icons.FAVORITE if i < hearts_on else ft.Icons.FAVORITE_BORDER, color=BLOOD, size=12) for i in range(5)],
                     spacing=2,
                 ),
             ],
-            spacing=10,
+            spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
 
     def bullet(filled=True):
         return ft.Container(
-            width=7,
-            height=22,
+            width=6,
+            height=18,
             bgcolor="#E0B04A" if filled else "#3A3320",
-            border_radius=ft.BorderRadius(top_left=4, top_right=4, bottom_left=0, bottom_right=0),
+            border_radius=ft.BorderRadius(top_left=3, top_right=3, bottom_left=0, bottom_right=0),
         )
 
     bullets = [bullet() for _ in range(AMMO_MAX)]
-    ammo_txt = mono(f"{AMMO_MAX}/{AMMO_MAX}", 16)
+    ammo_txt = mono(f"{AMMO_MAX}/{AMMO_MAX}", 14)
     ammo_row = ft.Row(
-        [bullet(), ft.Column([mono("Ammo", 11, GOLD), ammo_txt], spacing=0), ft.Row(bullets, spacing=3)],
-        spacing=10,
+        [bullet(), ft.Column([mono("Ammo", 10, GOLD), ammo_txt], spacing=0), ft.Row(bullets, spacing=3)],
+        spacing=8,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
     ammo_panel = ft.Container(
         expand=True,
-        padding=ft.Padding.symmetric(vertical=6, horizontal=12),
+        padding=ft.Padding.symmetric(vertical=4, horizontal=10),
         bgcolor=PANEL,
         border=ft.Border.all(2, EDGE),
         border_radius=ft.BorderRadius.all(6),
         content=ammo_row,
     )
-    bottom_bar = ft.Row([health_panel, ammo_panel], spacing=8, height=60)
+    bottom_bar = ft.Row([health_panel, ammo_panel], spacing=GAP, height=BAR_H)
 
     # ================= HUD updates =================
     def set_ammo(n: int):
@@ -371,14 +394,14 @@ def game_view(nav, mode: str) -> ft.Control:
     tasks.append(nav.page.run_task(flicker))
 
     body = ft.Column(
-        [ft.Row([viewport, panel], expand=True, spacing=8), bottom_bar],
+        [ft.Row([viewport, panel], expand=True, spacing=GAP), bottom_bar],
         expand=True,
-        spacing=8,
+        spacing=GAP,
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
     return ft.Container(
         expand=True,
         gradient=ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER, colors=BG),
-        padding=ft.Padding.symmetric(vertical=6, horizontal=10),
+        padding=ft.Padding.symmetric(vertical=PAD_V, horizontal=8),
         content=ft.SafeArea(content=body, expand=True),
     )
