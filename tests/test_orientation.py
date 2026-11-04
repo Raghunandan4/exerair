@@ -49,3 +49,14 @@ def test_desktop_failure_is_swallowed():
     page = FakePage(fail=True)
     orientation.enter_landscape(page)
     assert page.window.width == 852
+
+
+def test_awaitable_failure_is_swallowed():
+    """On desktop Flet raises 'only supported on mobile platforms' inside the task."""
+
+    async def boom():
+        raise RuntimeError("only supported on mobile platforms")
+
+    page = FakePage(result=boom())
+    orientation.enter_landscape(page)
+    asyncio.run(page.tasks[0]())  # must not raise

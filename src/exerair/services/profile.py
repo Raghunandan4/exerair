@@ -30,7 +30,7 @@ class ProfileData:
 
 
 def _opt_number(text, lo, hi, label, cast):
-    text = (text or "").strip()
+    text = str(text if text is not None else "").strip()
     if not text:
         return None
     try:
@@ -77,12 +77,12 @@ def update_profile(
     avatar_color: str = DEFAULT_AVATAR,
 ) -> User:
     init_db()
-    name = (name or "").strip()
+    name = str(name or "").strip()
     if not name or len(name) > 60:
         raise AuthError("Name must be 1 to 60 characters.")
     if age_band not in AGE_BANDS:
         raise AuthError("Invalid age group.")
-    phone = (phone or "").strip() or None
+    phone = str(phone or "").strip() or None
     if phone and not PHONE_RE.match(phone):
         raise AuthError("Phone number looks invalid.")
     height = _opt_number(height_cm, 50, 250, "Height", int)

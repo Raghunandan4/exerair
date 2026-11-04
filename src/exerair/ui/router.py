@@ -16,6 +16,7 @@ from exerair.ui.screens.history.trophies import trophies_view
 from exerair.ui.screens.profile import profile_view
 from exerair.ui.screens.settings import settings_view
 from exerair.ui.screens.training.connect import connect_view
+from exerair.ui.screens.training.countdown import countdown_view
 from exerair.ui.screens.training.game import game_view
 from exerair.ui.screens.training.intro import intro_view
 from exerair.ui.screens.training.menu import menu_view
@@ -102,6 +103,9 @@ class Navigator:
 
     def game_menu(self, mode: str):
         self._go(lambda: menu_view(self, mode), landscape=True)
+
+    def game_countdown(self, mode: str):
+        self._go(lambda: countdown_view(self, mode), landscape=True)
 
     def game(self, mode: str):
         self._go(lambda: game_view(self, mode), landscape=True)

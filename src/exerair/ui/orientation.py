@@ -9,7 +9,10 @@ def _apply(page, orientations) -> None:
         result = page.set_allowed_device_orientations(orientations)
         if inspect.isawaitable(result):
             async def _wait():
-                await result
+                try:
+                    await result
+                except Exception:
+                    pass
 
             page.run_task(_wait)
     except Exception:

@@ -2,7 +2,7 @@ import asyncio
 
 import flet as ft
 
-from exerair.services.history import intro_highlights, target_cmh2o
+from exerair.services.history import intro_highlights
 
 BG = ["#0D0204", "#2A0508"]
 MONO = "monospace"
@@ -22,18 +22,18 @@ def mono(text, size=14, color="#FFFFFF", weight=ft.FontWeight.BOLD, **kw):
 
 
 def intro_view(nav, mode: str) -> ft.Control:
+    """Portrait: highlights drop in, a big READY! message, then the landscape game menu."""
     page = nav.page
     user = nav.state.user
     label, short, accent = MODE_INFO[mode]
     alive = {"v": True}
     highlights = intro_highlights(user, mode)
-    target = target_cmh2o(user, mode)
 
     def leave(e=None):
         alive["v"] = False
         nav.home()
 
-    # ---------- phase 1: game loading ----------
+    # ---------- phase 1: highlights dropping onto the loading screen ----------
     segs = [ft.Container(expand=True, height=14, bgcolor="#3A1014") for _ in range(20)]
     seg_row = ft.Row(segs, spacing=3)
     heading = mono("GAME LOADING", 26, AMBER)
@@ -68,99 +68,28 @@ def intro_view(nav, mode: str) -> ft.Control:
         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
-    # ---------- phase 2: countdown ----------
-    num = mono("5", 130, AMBER)
-    num_box = ft.Container(
-        scale=1.0, animate_scale=ft.Animation(450, ft.AnimationCurve.EASE_OUT_BACK), content=num
+    # ---------- phase 2: big READY! message ----------
+    ready_txt = mono("READY!", 64, AMBER)
+    ready_box = ft.Container(
+        scale=0.4,
+        opacity=0,
+        animate_scale=ft.Animation(450, ft.AnimationCurve.EASE_OUT_BACK),
+        animate_opacity=ft.Animation(250, ft.AnimationCurve.LINEAR),
+        content=ready_txt,
     )
-    ring = ft.Container(
-        width=240,
-        height=240,
-        border_radius=ft.BorderRadius.all(120),
-        border=ft.Border.all(4, accent),
-        alignment=ft.Alignment.CENTER,
-        content=num_box,
-    )
-    pips = [ft.Container(width=14, height=14, bgcolor=AMBER) for _ in range(5)]
-    countdown = ft.Column(
+    ready_view = ft.Column(
         [
-            mono("GET READY", 24, AMBER),
-            ring,
-            ft.Row(pips, alignment=ft.MainAxisAlignment.CENTER, spacing=8),
-            mono(f"{label} MODE", 14, accent),
+            ready_box,
+            mono(f"{label} MODE", 16, accent),
+            mono("Entering the arena...", 12, "#C9A0A0"),
         ],
         alignment=ft.MainAxisAlignment.CENTER,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        spacing=22,
+        spacing=18,
+        expand=True,
     )
-
-    # ---------- phase 3: game first page ----------
-    press = ft.Container(
-        opacity=1,
-        animate_opacity=ft.Animation(300, ft.AnimationCurve.LINEAR),
-        content=mono("- PRESS START -", 16, "#FFFFFF"),
-    )
-
-    def title_page():
-        shadow = ft.Container(left=4, top=4, width=320, content=mono("BREATH\nBLASTER", 46, "#7A0A12", text_align=ft.TextAlign.CENTER))
-        main = ft.Container(left=0, top=0, width=320, content=mono("BREATH\nBLASTER", 46, AMBER, text_align=ft.TextAlign.CENTER))
-        target_line = f"TARGET  ~{target} cmH2O (70% OF BEST)" if target else "TARGET  SET AFTER YOUR FIRST SESSION"
-        panel = ft.Container(
-            bgcolor="#1A0A0C",
-            border=ft.Border.all(2, accent),
-            border_radius=ft.BorderRadius.all(4),
-            padding=14,
-            content=ft.Column(
-                [
-                    mono(f"MODE    {label} ({short})", 13, accent),
-                    mono(target_line, 13),
-                    mono("PAD     D-PAD MOVE  A SHOOT", 13),
-                ],
-                spacing=6,
-            ),
-        )
-        start_btn = ft.Container(
-            bgcolor=AMBER,
-            border=ft.Border.all(3, "#7A5200"),
-            padding=ft.Padding.symmetric(vertical=16, horizontal=24),
-            alignment=ft.Alignment.CENTER,
-            on_click=lambda e: nav.game_menu(mode),
-            content=mono("START TRAINING", 20, "#1A0A0C"),
-        )
-        return ft.Column(
-            [
-                ft.Container(height=6),
-                ft.Row([ft.Container(width=320, height=120, content=ft.Stack([shadow, main]))], alignment=ft.MainAxisAlignment.CENTER),
-                mono("A BREATH-POWERED SHOOTER  .  DEMO", 11, "#C9A0A0", text_align=ft.TextAlign.CENTER),
-                ft.Row(
-                    [
-                        ft.Icon(ft.Icons.WHATSHOT, color="#FF5E3A", size=32),
-                        ft.Icon(ft.Icons.SPORTS_ESPORTS, color=AMBER, size=32),
-                        ft.Icon(ft.Icons.WHATSHOT, color="#FF5E3A", size=32),
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=16,
-                ),
-                ft.Row([press], alignment=ft.MainAxisAlignment.CENTER),
-                panel,
-                ft.Container(expand=True),
-                start_btn,
-            ],
-            expand=True,
-            spacing=14,
-            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-        )
 
     stage = ft.Container(expand=True, content=loading)
-
-    async def blink():
-        try:
-            while alive["v"]:
-                press.opacity = 0 if press.opacity == 1 else 1
-                press.update()
-                await asyncio.sleep(0.6)
-        except Exception:
-            return
 
     async def sequence():
         try:
@@ -184,29 +113,26 @@ def intro_view(nav, mode: str) -> ft.Control:
                 filled += 1
                 seg_row.update()
                 await asyncio.sleep(0.05)
-            heading.value = "READY"
+            heading.value = "ALL SET"
             heading.update()
-            await asyncio.sleep(0.7)
-
-            stage.content = countdown
-            stage.update()
-            for i, n in enumerate((5, 4, 3, 2, 1)):
-                if not alive["v"]:
-                    return
-                num.value = str(n)
-                num.update()
-                num_box.scale = 1.6
-                num_box.update()
-                await asyncio.sleep(0.08)
-                num_box.scale = 1.0
-                num_box.update()
-                pips[i].bgcolor = "#3A1014"
-                pips[i].update()
-                await asyncio.sleep(0.92)
+            await asyncio.sleep(0.6)
 
             if not alive["v"]:
                 return
-            await asyncio.sleep(0.3)
+            stage.content = ready_view
+            stage.update()
+            await asyncio.sleep(0.05)
+            ready_box.scale = 1.0
+            ready_box.opacity = 1
+            ready_box.update()
+            await asyncio.sleep(0.7)
+            ready_box.scale = 1.12
+            ready_box.update()
+            await asyncio.sleep(0.2)
+            ready_box.scale = 1.0
+            ready_box.update()
+            await asyncio.sleep(0.6)
+
             if alive["v"]:
                 nav.game_menu(mode)
         except Exception:
