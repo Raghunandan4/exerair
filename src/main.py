@@ -15,10 +15,16 @@ def main(page: ft.Page):
     page.bgcolor = t.MAROON_DARK
     page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
     page.theme = ft.Theme(color_scheme_seed=t.MAROON)
+    page.dark_theme = ft.Theme(color_scheme_seed=t.MAROON)
     page.window.width = 390
     page.window.height = 844
 
-    Navigator(page, AppState()).welcome()
+    nav = Navigator(page, AppState())
+    try:
+        page.on_platform_brightness_change = nav.on_platform_change
+    except Exception:
+        pass
+    nav.welcome()
 
 
 ft.run(main)

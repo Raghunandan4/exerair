@@ -55,6 +55,7 @@ MIGRATIONS = {
     1: [USERS_V1],
     2: ["ALTER TABLE users ADD COLUMN updated_at TEXT", PROFILES_V2],
     3: [SESSIONS_V3, SESSIONS_IDX_V3, TROPHIES_V3],
+    4: ["ALTER TABLE user_profiles ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'"],
 }
 
 

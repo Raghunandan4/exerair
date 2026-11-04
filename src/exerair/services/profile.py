@@ -26,6 +26,7 @@ class ProfileData:
     avatar_color: str
     height_cm: int | None
     weight_kg: float | None
+    theme_mode: str = "system"
 
 
 def _opt_number(text, lo, hi, label, cast):
@@ -54,13 +55,15 @@ def get_profile(user_id: int) -> ProfileData:
     init_db()
     with db() as conn:
         row = conn.execute(
-            "SELECT phone, avatar_color, height_cm, weight_kg "
+            "SELECT phone, avatar_color, height_cm, weight_kg, theme_mode "
             "FROM user_profiles WHERE user_id = ?",
             (user_id,),
         ).fetchone()
     if row is None:
         return ProfileData(None, DEFAULT_AVATAR, None, None)
-    return ProfileData(row["phone"], row["avatar_color"], row["height_cm"], row["weight_kg"])
+    return ProfileData(
+        row["phone"], row["avatar_color"], row["height_cm"], row["weight_kg"], row["theme_mode"]
+    )
 
 
 def update_profile(
@@ -143,3 +146,19 @@ def change_email(user_id: int, current_password: str, new_email: str) -> User:
     except sqlite3.IntegrityError:
         raise AuthError("An account with this email already exists.")
     return get_user(user_id)
+
+
+THEME_MODES = ("system", "light", "dark")
+
+
+def set_theme_mode(user_id: int, mode: str) -> None:
+    init_db()
+    if mode not in THEME_MODES:
+        raise AuthError("Invalid theme.")
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO user_profiles (user_id, theme_mode) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET theme_mode = excluded.theme_mode, "
+            "updated_at = CURRENT_TIMESTAMP",
+            (user_id, mode),
+        )

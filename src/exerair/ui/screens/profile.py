@@ -6,10 +6,12 @@ from exerair.services.profile import (
     change_email,
     change_password,
     get_profile,
+    set_theme_mode,
     update_profile,
 )
 from exerair.ui.components.avatar import avatar
 from exerair.ui.components.inputs import ChoiceChips
+from exerair.ui.components.tabs import SegTabs
 from exerair.ui.theme import tokens as t
 from exerair.ui.theme.profiles import profile_for
 
@@ -17,8 +19,8 @@ from exerair.ui.theme.profiles import profile_for
 def profile_view(nav) -> ft.Control:
     user = nav.state.user
     data = get_profile(user.id)
-    p = profile_for(user.age_band)
-    dark = p.key == "adult"
+    p = profile_for(user.age_band, dark=nav.is_dark())
+    dark = nav.is_dark()
     err_color = "#FF8A80" if dark else "#C62828"
     fill = "#252B45" if dark else ("#F3EEFF" if p.key == "child" else "#FFFFFF")
     border = ft.Border.all(1, p.card_border) if p.card_border else None
@@ -166,6 +168,29 @@ def profile_view(nav) -> ft.Control:
             ft.Text("Profile", size=sz(26), weight=ft.FontWeight.W_800, color=p.header_text),
         ]
     )
+    def on_theme(mode):
+        set_theme_mode(user.id, mode)
+        nav.state.theme_mode = mode
+        nav.apply_theme()
+        nav.profile()
+
+    theme_tabs = SegTabs(
+        [("system", "System"), ("light", "Light"), ("dark", "Dark")],
+        nav.state.theme_mode,
+        on_theme,
+        active_bg=p.mip_color,
+        active_fg="#FFFFFF",
+        inactive_fg=p.text,
+        track_bg=ft.Colors.with_opacity(0.12, p.text),
+    )
+    appearance_card = card(
+        "Appearance",
+        [
+            ft.Text("System follows your phone's light or dark setting.", size=sz(12), color=p.muted),
+            theme_tabs.control,
+        ],
+    )
+
     identity = ft.Column(
         [
             ft.Container(content=av, alignment=ft.Alignment.CENTER),
@@ -185,6 +210,7 @@ def profile_view(nav) -> ft.Control:
         [
             header,
             identity,
+            appearance_card,
             card(
                 "Your details",
                 [
