@@ -50,12 +50,30 @@ CREATE TABLE IF NOT EXISTS user_trophies (
 )
 """
 
+CONSULT_V5 = """
+CREATE TABLE IF NOT EXISTS consult_shares (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('chat', 'voice', 'video')),
+    topics TEXT NOT NULL DEFAULT '',
+    scopes TEXT NOT NULL DEFAULT '',
+    range_key TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TEXT
+)
+"""
+
+CONSULT_IDX_V5 = "CREATE INDEX IF NOT EXISTS idx_shares_user ON consult_shares (user_id, revoked_at)"
+
 # version -> statements. Never edit an old entry; add a new version instead.
 MIGRATIONS = {
     1: [USERS_V1],
     2: ["ALTER TABLE users ADD COLUMN updated_at TEXT", PROFILES_V2],
     3: [SESSIONS_V3, SESSIONS_IDX_V3, TROPHIES_V3],
     4: ["ALTER TABLE user_profiles ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'"],
+    5: [CONSULT_V5, CONSULT_IDX_V5],
 }
 
 
