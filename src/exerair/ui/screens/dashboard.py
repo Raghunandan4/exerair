@@ -31,7 +31,7 @@ def _background(p) -> dict:
 def _patient_view(nav) -> ft.Control:
     page = nav.page
     user = nav.state.user
-    p = profile_for(user.age_band)
+    p = profile_for(user.age_band, dark=nav.is_dark())
     prog = today_progress(user)
 
     def sz(x):

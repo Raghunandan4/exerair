@@ -20,7 +20,7 @@ COPY = {
 def connect_view(nav, mode: str) -> ft.Control:
     page = nav.page
     user = nav.state.user
-    p = profile_for(user.age_band)
+    p = profile_for(user.age_band, dark=nav.is_dark())
     title_text, short = MODES[mode]
     accent = p.mip_color if mode == "mip" else p.mep_color
     if nav.state.link is None:

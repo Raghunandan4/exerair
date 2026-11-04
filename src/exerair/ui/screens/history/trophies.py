@@ -10,7 +10,7 @@ from exerair.ui.theme.profiles import profile_for
 def trophies_view(nav) -> ft.Control:
     page = nav.page
     user = nav.state.user
-    p = profile_for(user.age_band)
+    p = profile_for(user.age_band, dark=nav.is_dark())
     border = ft.Border.all(1, p.card_border) if p.card_border else None
     states = trophy_states(user.id)
     s = summarize(states)

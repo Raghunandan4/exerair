@@ -28,7 +28,7 @@ def _fmt_day(d) -> str:
 def history_view(nav) -> ft.Control:
     page = nav.page
     user = nav.state.user
-    p = profile_for(user.age_band)
+    p = profile_for(user.age_band, dark=nav.is_dark())
     border = ft.Border.all(1, p.card_border) if p.card_border else None
     width = int(min(max((page.width or 390) - 40 - 36, 240), 560))
     tick = ft.Colors.with_opacity(0.55, p.text)
