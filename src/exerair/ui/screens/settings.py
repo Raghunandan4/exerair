@@ -31,7 +31,7 @@ def settings_view(nav) -> ft.Control:
     def field(label, value="", password=False):
         return ft.TextField(
             label=label,
-            value=value or "",
+            value="" if value is None else str(value),
             password=password,
             can_reveal_password=password,
             filled=True,

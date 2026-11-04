@@ -98,7 +98,7 @@ def menu_view(nav, mode: str) -> ft.Control:
     menu = ft.Column(
         [
             info,
-            button(mono("START TRAINING", 17, "#1A0A0C"), lambda e: nav.game(mode), primary=True),
+            button(mono("START TRAINING", 17, "#1A0A0C"), lambda e: nav.game_countdown(mode), primary=True),
             button(howto_label, toggle_howto),
             button(mono(f"SWITCH TO {'EXHALE' if mode == 'mip' else 'INHALE'}", 13), lambda e: nav.game_menu(other)),
         ],

@@ -16,8 +16,8 @@ def main(page: ft.Page):
     page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
     page.theme = ft.Theme(color_scheme_seed=t.MAROON)
     page.dark_theme = ft.Theme(color_scheme_seed=t.MAROON)
-    page.window.width = 390
-    page.window.height = 844
+    page.window.width = 393
+    page.window.height = 852
 
     nav = Navigator(page, AppState())
     try:

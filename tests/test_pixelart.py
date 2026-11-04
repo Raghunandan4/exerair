@@ -28,14 +28,15 @@ def test_all_sprites_are_valid_pngs_with_expected_sizes():
         for variant in ("normal", "flash"):
             s = sp.get(name, variant)
             assert parse_png(s.b64) == (s.width, s.height)
-    assert (sp.get("demon").width, sp.get("demon").height) == (120, 144)
-    assert (sp.get("imp").width, sp.get("imp").height) == (96, 96)
+    assert (sp.get("demon").width, sp.get("demon").height) == (136, 156)
+    assert (sp.get("imp").width, sp.get("imp").height) == (120, 125)
+    assert (sp.get("scene").width, sp.get("scene").height) == (220, 100)
 
 
 def test_sprite_rows_are_rectangular_and_use_known_palette():
     for rows in (sp.DEMON_HALF, sp.IMP_HALF, sp.GUN_HALF, sp.FLAME_A, sp.FLAME_B):
         assert len({len(r) for r in rows}) == 1
-        assert set("".join(rows)) <= set(pa.PALETTE)
+        assert set("".join(rows)) <= set(sp.PAL)
 
 
 def test_mirror_is_symmetric():
@@ -43,7 +44,7 @@ def test_mirror_is_symmetric():
 
 
 def test_flash_variant_is_brighter_but_keeps_shape():
-    n = pa.rows_to_pixels(pa.mirror(sp.IMP_HALF))
+    n = pa.rows_to_pixels(pa.mirror(sp.IMP_HALF), sp.PAL)
     f = pa.tint(n, (255, 255, 255), 0.82)
     assert [[p[3] for p in r] for r in n] == [[p[3] for p in r] for r in f]
     assert sum(p[0] + p[1] + p[2] for r in f for p in r) > sum(p[0] + p[1] + p[2] for r in n for p in r)

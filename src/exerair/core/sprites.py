@@ -7,17 +7,81 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 
-from exerair.core.pixelart import mirror, rows_to_pixels, scale_pixels, tint, to_base64
+from exerair.core.pixelart import PALETTE, mirror, rows_to_pixels, scale_pixels, tint, to_base64
+
+PAL = {
+    **PALETTE,
+    "A": (86, 16, 16, 255), "c": (120, 26, 24, 255), "C": (160, 36, 30, 255),
+    "E": (205, 64, 50, 255), "F": (235, 110, 85, 255), "y": (230, 150, 30, 255),
+}
 
 DEMON_HALF = [
-    "HH........", "HHh.......", ".HHK......", ".hHKKKKKKK", "..KRRRRRRR", "..KRLRRRRR",
-    ".KRRRRRRRR", ".KRYYKRRRR", ".KRYKRRrrr", ".KRRRRRRRR", ".KRRRRrrRR", ".KMMMMMMMM",
-    ".KMWMWMWMW", ".KRMMMMMMM", "KKRRRRRRRR", "KRRRRRRRRR", "KRLRRRRRrr", "KRRRRRRrRr",
-    "KRRRRRRRrr", ".KRRRRRRRR", ".KRRRRrrrr", "..KRRRRRRR", "..KKRRRRRR", "..KKKKKKKK",
+    "....HH...........",
+    "....HHh..........",
+    ".....HHh.........",
+    ".....hHHh........",
+    "......hHHKKKKKKKK",
+    "......hHKAACCCCCC",
+    ".......KAACCCCEEC",
+    ".......KACCCCCEFC",
+    ".......KAAKKKKKKK",
+    ".......KAKYYYyKKA",
+    ".......KAKKYYKACC",
+    ".......KACCKKCCCC",
+    "........KCCCCCCCc",
+    "........KMMMMMMMM",
+    "........KMWMWMWMW",
+    "........KCMMMMMMM",
+    "........KCMWMMMWM",
+    ".........KCCCCCCC",
+    ".....KKKKKACCCCCC",
+    "..KKKAACCCCCCCCCC",
+    ".KAACCCCEECCCCCCC",
+    "KAACCCCCEFECCCCCC",
+    "KACCCCCCEEECCCCCC",
+    "KACCCcCCCEEECCCEE",
+    "KACCCcAKCCCccccCC",
+    "KACCCcA.KCCcccccc",
+    "KACCCcA.KCccccccc",
+    "KAACCcA.KCccccccA",
+    ".KACCcA.KCccccccA",
+    ".KACCcA.KCCcccccA",
+    ".KACCcA..KCcccccA",
+    ".KAACcA..KCCccccA",
+    "..KACcA..KCCccccA",
+    "..KAHcA..KKCCcccA",
+    "..KHhHK...KCCcccA",
+    "..KHhHK...KCCCccA",
+    "...KKK....KCCCCcA",
+    ".........KKCCCCCc",
+    ".........KKKKKKKK",
 ]
 IMP_HALF = [
-    "H.......", "HH......", ".HKKKKKK", "..KBBBBB", ".KBBBBBB", ".KBYYKBB", ".KBYKBBb", ".KBBBBbb",
-    ".KMWMWMW", "KKBMMMMM", "KBBBBBBB", "KBlBBBBb", "KBBBBBbb", ".KBBBBBB", ".KKBBBBB", "..KKKKKK",
+    "H...........",
+    "HH..........",
+    ".HhKKKKKKKKK",
+    "..KBBBBBBBBB",
+    ".KBBlBBBBBBB",
+    ".KBKKKKKKKKK",
+    ".KBKYYyKBBBB",
+    ".KBBKYYKBBBB",
+    ".KBBBKKBBBBb",
+    "..KMMMMMMMMM",
+    "..KMWMWMWMWM",
+    "..KBMMMMMMMM",
+    "...KBBBBBBBB",
+    ".KKKKBBBBBBb",
+    "KBBBBBlBBBBb",
+    "KBBBBBllBBbb",
+    "KBBlBBBBBbbb",
+    "KBBBBKBBBbbb",
+    ".KBBBKBBbbbb",
+    ".KBBlKBBbbbb",
+    "..KBBKBBBbbb",
+    "..KlBKKBBBbb",
+    "..KllK.KBBBb",
+    "...KK...KBBb",
+    "........KKKK",
 ]
 GUN_HALF = [
     "........KK", "........KG", "........KG", "........KG", "........KG", ".......KGG",
@@ -63,7 +127,7 @@ def _muzzle_pixels(n: int = 24) -> list:
     return px
 
 
-def _corridor_pixels(w: int = 192, h: int = 108) -> list:
+def _corridor_pixels(w: int = 220, h: int = 100) -> list:
     cx, cy = w / 2, h * 0.46
     bw, bh = 0.16, 0.30
     out = []
@@ -108,15 +172,15 @@ def _corridor_pixels(w: int = 192, h: int = 108) -> list:
 def _build(name: str) -> tuple:
     """Returns (pixels, upscale factor)."""
     if name == "demon":
-        return rows_to_pixels(mirror(DEMON_HALF)), 6
+        return rows_to_pixels(mirror(DEMON_HALF), PAL), 4
     if name == "imp":
-        return rows_to_pixels(mirror(IMP_HALF)), 6
+        return rows_to_pixels(mirror(IMP_HALF), PAL), 5
     if name == "gun":
-        return rows_to_pixels(mirror(GUN_HALF)), 5
+        return rows_to_pixels(mirror(GUN_HALF), PAL), 4
     if name == "flame_a":
-        return rows_to_pixels(FLAME_A), 4
+        return rows_to_pixels(FLAME_A, PAL), 4
     if name == "flame_b":
-        return rows_to_pixels(FLAME_B), 4
+        return rows_to_pixels(FLAME_B, PAL), 4
     if name == "muzzle":
         return _muzzle_pixels(), 4
     if name == "scene":

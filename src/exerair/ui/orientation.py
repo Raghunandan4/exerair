@@ -9,7 +9,10 @@ def _apply(page, orientations) -> None:
         result = page.set_allowed_device_orientations(orientations)
         if inspect.isawaitable(result):
             async def _wait():
-                await result
+                try:
+                    await result
+                except Exception:
+                    pass
 
             page.run_task(_wait)
     except Exception:
@@ -28,9 +31,9 @@ def _resize(page, width: int, height: int) -> None:
 
 def enter_landscape(page) -> None:
     _apply(page, [ft.DeviceOrientation.LANDSCAPE_LEFT, ft.DeviceOrientation.LANDSCAPE_RIGHT])
-    _resize(page, 844, 390)
+    _resize(page, 852, 393)
 
 
 def exit_landscape(page) -> None:
     _apply(page, [ft.DeviceOrientation.PORTRAIT_UP, ft.DeviceOrientation.PORTRAIT_DOWN])
-    _resize(page, 390, 844)
+    _resize(page, 393, 852)
