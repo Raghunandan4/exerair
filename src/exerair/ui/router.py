@@ -1,6 +1,7 @@
 import flet as ft
 
 from exerair.services.profile import get_profile
+from exerair.ui.orientation import enter_landscape, exit_landscape
 from exerair.ui.screens.auth.login import login_view
 from exerair.ui.screens.auth.signup import signup_view
 from exerair.ui.screens.auth.welcome import welcome_view
@@ -14,7 +15,9 @@ from exerair.ui.screens.history.overview import history_view
 from exerair.ui.screens.history.trophies import trophies_view
 from exerair.ui.screens.profile import profile_view
 from exerair.ui.screens.training.connect import connect_view
+from exerair.ui.screens.training.game import game_view
 from exerair.ui.screens.training.intro import intro_view
+from exerair.ui.screens.training.menu import menu_view
 from exerair.ui.state import AppState
 
 
@@ -23,6 +26,7 @@ class Navigator:
         self.page = page
         self.state = state
         self._build = None
+        self._landscape = False
 
     # ---- theme ----
     def is_dark(self) -> bool:
@@ -51,7 +55,10 @@ class Navigator:
         self.page.controls.clear()
         self.page.add(view)
 
-    def _go(self, build) -> None:
+    def _go(self, build, landscape: bool = False) -> None:
+        if landscape != self._landscape:
+            (enter_landscape if landscape else exit_landscape)(self.page)
+            self._landscape = landscape
         self._build = build
         self._show(build())
 
@@ -88,6 +95,12 @@ class Navigator:
 
     def session_intro(self, mode: str):
         self._go(lambda: intro_view(self, mode))
+
+    def game_menu(self, mode: str):
+        self._go(lambda: menu_view(self, mode), landscape=True)
+
+    def game(self, mode: str):
+        self._go(lambda: game_view(self, mode), landscape=True)
 
     def consult(self, e=None):
         self._go(lambda: consult_view(self))
