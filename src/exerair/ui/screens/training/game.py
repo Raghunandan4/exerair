@@ -25,16 +25,27 @@ def game_view(nav, mode: str) -> ft.Control:
     target = float(target_cmh2o(user, mode) or 40)
     scale = target * 1.4
     alive = {"v": True}
+    task = {"t": None}
 
-    def leave(e=None):
+    async def leave(e=None):
+        """Stop the simulation first, then go back to the game menu."""
         alive["v"] = False
-        nav.game_menu(mode)
+        try:
+            if task["t"] is not None:
+                task["t"].cancel()
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+        try:
+            nav.game_menu(mode)
+        except Exception as ex:
+            nav.toast(f"Couldn't exit training: {ex}")
 
     # ---- top ----
     exit_btn = ft.Container(
         left=0,
         top=0,
-        padding=ft.Padding.symmetric(vertical=8, horizontal=12),
+        padding=ft.Padding.symmetric(vertical=10, horizontal=14),
         bgcolor="#1A0A0C",
         border=ft.Border.all(2, "#B3121B"),
         on_click=leave,
@@ -47,7 +58,7 @@ def game_view(nav, mode: str) -> ft.Control:
 
     # ---- game view placeholder ----
     viewport = ft.Container(
-        left=0, right=0, top=44, bottom=110,
+        left=0, right=0, top=48, bottom=110,
         border=ft.Border.all(2, DIM),
         alignment=ft.Alignment.CENTER,
         content=ft.Column(
@@ -62,21 +73,19 @@ def game_view(nav, mode: str) -> ft.Control:
         ),
     )
 
-    # ---- pressure meter ----
+    # ---- pressure meter (one update per tick) ----
     num = mono("0", 34)
     fill = ft.Container(width=0, height=18, bgcolor=accent)
     tick = ft.Container(left=METER_W * target / scale, width=3, height=18, bgcolor=AMBER)
-    meter = ft.Container(
-        left=0, bottom=0,
-        content=ft.Column(
-            [
-                mono("PRESSURE", 10, "#C9A0A0"),
-                ft.Row([num, mono("cmH2O", 12, "#C9A0A0")], vertical_alignment=ft.CrossAxisAlignment.END, spacing=6),
-                ft.Stack([ft.Container(width=METER_W, height=18, bgcolor=DIM), fill, tick], width=METER_W, height=18),
-            ],
-            spacing=4,
-        ),
+    meter_col = ft.Column(
+        [
+            mono("PRESSURE", 10, "#C9A0A0"),
+            ft.Row([num, mono("cmH2O", 12, "#C9A0A0")], vertical_alignment=ft.CrossAxisAlignment.END, spacing=6),
+            ft.Stack([ft.Container(width=METER_W, height=18, bgcolor=DIM), fill, tick], width=METER_W, height=18),
+        ],
+        spacing=4,
     )
+    meter = ft.Container(left=0, bottom=0, content=meter_col)
 
     # ---- ammo + relax cue ----
     pips = [ft.Container(width=16, height=26, bgcolor=AMBER) for _ in range(AMMO)]
@@ -88,15 +97,13 @@ def game_view(nav, mode: str) -> ft.Control:
         padding=ft.Padding.symmetric(vertical=6, horizontal=14),
         content=mono("RELAX  .  TAKE A SLOW BREATH", 12, "#7CFFB2"),
     )
-    ammo_box = ft.Container(
-        left=0, right=0, bottom=0, alignment=ft.Alignment.CENTER,
-        content=ft.Column(
-            [cue, mono("AMMO", 10, "#C9A0A0"), pips_row],
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=4,
-            tight=True,
-        ),
+    ammo_col = ft.Column(
+        [cue, mono("AMMO", 10, "#C9A0A0"), pips_row],
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=4,
+        tight=True,
     )
+    ammo_box = ft.Container(left=0, right=0, bottom=0, alignment=ft.Alignment.CENTER, content=ammo_col)
 
     # ---- d-pad ----
     def key(icon):
@@ -129,8 +136,7 @@ def game_view(nav, mode: str) -> ft.Control:
     def draw(p):
         fill.width = METER_W * min(p / scale, 1.0)
         num.value = f"{p:.0f}"
-        fill.update()
-        num.update()
+        meter_col.update()
 
     async def preview():
         """Simulated breathing: charge -> fire -> ... -> ammo empty -> relax cue -> refill."""
@@ -138,6 +144,8 @@ def game_view(nav, mode: str) -> ft.Control:
             phase, p, ammo, relax, flash = "charge", 0.0, AMMO, 0, 0
             while alive["v"]:
                 await asyncio.sleep(0.1)
+                if not alive["v"]:
+                    return
                 if flash:
                     flash -= 1
                     if flash == 0:
@@ -155,7 +163,7 @@ def game_view(nav, mode: str) -> ft.Control:
                         if ammo == 0:
                             phase, relax = "relax", 0
                             cue.visible = True
-                            cue.update()
+                            ammo_col.update()
                 else:
                     relax += 1
                     p = target * 0.2 * (1 + math.sin(relax / 4)) / 2
@@ -165,14 +173,15 @@ def game_view(nav, mode: str) -> ft.Control:
                     if ammo == AMMO and relax > 36:
                         phase, p = "charge", 0.0
                         cue.visible = False
-                        cue.update()
+                        ammo_col.update()
                 draw(p)
         except Exception:
             return
 
-    nav.page.run_task(preview)
+    task["t"] = nav.page.run_task(preview)
 
-    stack = ft.Stack([viewport, exit_btn, target_txt, meter, ammo_box, dpad], expand=True)
+    # exit button goes LAST so nothing can sit on top of it
+    stack = ft.Stack([viewport, target_txt, meter, ammo_box, dpad, exit_btn], expand=True)
     return ft.Container(
         expand=True,
         gradient=ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER, colors=BG),
