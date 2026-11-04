@@ -124,7 +124,7 @@ def intro_view(nav, mode: str) -> ft.Control:
             border=ft.Border.all(3, "#7A5200"),
             padding=ft.Padding.symmetric(vertical=16, horizontal=24),
             alignment=ft.Alignment.CENTER,
-            on_click=lambda e: nav.toast("The game itself is the next step"),
+            on_click=lambda e: nav.game_menu(mode),
             content=mono("START TRAINING", 20, "#1A0A0C"),
         )
         return ft.Column(
