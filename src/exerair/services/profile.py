@@ -162,3 +162,10 @@ def set_theme_mode(user_id: int, mode: str) -> None:
             "updated_at = CURRENT_TIMESTAMP",
             (user_id, mode),
         )
+
+
+def member_since(user_id: int) -> str | None:
+    init_db()
+    with db() as conn:
+        row = conn.execute("SELECT created_at FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row["created_at"][:10] if row else None

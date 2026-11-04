@@ -14,6 +14,7 @@ from exerair.ui.screens.dashboard import dashboard_view
 from exerair.ui.screens.history.overview import history_view
 from exerair.ui.screens.history.trophies import trophies_view
 from exerair.ui.screens.profile import profile_view
+from exerair.ui.screens.settings import settings_view
 from exerair.ui.screens.training.connect import connect_view
 from exerair.ui.screens.training.game import game_view
 from exerair.ui.screens.training.intro import intro_view
@@ -83,6 +84,9 @@ class Navigator:
 
     def profile(self, e=None):
         self._go(lambda: profile_view(self))
+
+    def settings(self, e=None):
+        self._go(lambda: settings_view(self))
 
     def history(self, e=None):
         self._go(lambda: history_view(self))
