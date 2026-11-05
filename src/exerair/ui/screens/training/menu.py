@@ -1,14 +1,17 @@
 import flet as ft
 
-from exerair.services.history import target_cmh2o
+from exerair.core.game import ATTEMPT_SECONDS, MONSTERS_PER_RUN, TIERS, TRIES
+from exerair.services.game import best_score
 
 BG = ["#0D0204", "#2A0508"]
 MONO = "monospace"
 AMBER = "#FFC627"
 DIM = "#C9A0A0"
 MODE = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
-SKYLINE = [10, 24, 16, 38, 20, 30, 12, 44, 18, 26, 34, 14, 40, 22, 28, 12, 36, 20, 30, 16,
-           42, 24, 14, 32, 18, 38, 22, 28, 12, 34, 20, 40]
+SKYLINE = [max(6, h * 2 // 3) for h in (
+    10, 24, 16, 38, 20, 30, 12, 44, 18, 26, 34, 14, 40, 22, 28, 12,
+    36, 20, 30, 16, 42, 24, 14, 32, 18, 38, 22, 28, 12, 34, 20, 40,
+)]
 
 
 def mono(text, size=14, color="#FFFFFF", weight=ft.FontWeight.BOLD, **kw):
@@ -19,9 +22,10 @@ def menu_view(nav, mode: str) -> ft.Control:
     user = nav.state.user
     label, short, accent = MODE[mode]
     other = "mep" if mode == "mip" else "mip"
-    target = target_cmh2o(user, mode)
+    tier = nav.state.tier
+    other_tier = "T2" if tier == "T1" else "T1"
+    best = best_score(user.id, mode, tier)
     state = {"howto": False}
-    verb = "in" if mode == "mip" else "out"
 
     # ---------- left side: title or guide ----------
     def title_block():
@@ -49,10 +53,11 @@ def menu_view(nav, mode: str) -> ft.Control:
 
     def howto_block():
         steps = [
-            f"1  WATCH THE METER. IT SHOWS YOUR LIVE PRESSURE IN cmH2O.",
-            f"2  BREATHE {verb.upper()} UNTIL YOU HIT THE TARGET MARK. THAT IS D-PAD UP, AND IT FIRES.",
-            "3  EVERY SHOT USES AMMO. WHEN AMMO RUNS LOW YOU SEE A RELAX CUE.",
-            "4  TAKE A SLOW, RELAXED BREATH AND YOUR AMMO FILLS UP AGAIN.",
+            "1  A TARGET IN cmH2O SHOWS ON THE METER. REACH IT BEFORE THE TIMER ENDS.",
+            "2  REACHED IT? PRESS UP (D-PAD OR ARROW UP) TO FIRE.",
+            f"3  COULD NOT REACH IT? PRESS RIGHT. YOU GET {TRIES} TRIES PER TARGET.",
+            "4  OUT OF TRIES? RELAX, TAKE A SLOW BREATH, THEN PRESS LEFT FOR ONE BONUS TRY.",
+            f"5  MISS THE BONUS TRY AND THE MONSTER EATS YOU. CLEAR {MONSTERS_PER_RUN} MONSTERS TO WIN.",
         ]
         return ft.Container(
             bgcolor="#1A0A0C",
@@ -68,7 +73,7 @@ def menu_view(nav, mode: str) -> ft.Control:
         )
 
     left = ft.Container(expand=5, content=title_block())
-    howto_label = mono("HOW TO PLAY", 15)
+    howto_label = mono("HOW TO PLAY", 13)
 
     def toggle_howto(e):
         state["howto"] = not state["howto"]
@@ -77,32 +82,44 @@ def menu_view(nav, mode: str) -> ft.Control:
         left.update()
         howto_label.update()
 
+    def switch_tier(e):
+        nav.state.tier = other_tier
+        nav.game_menu(mode)
+
     # ---------- right side: buttons ----------
     def button(content, on_click, primary=False):
         return ft.Container(
             bgcolor=AMBER if primary else "#1A0A0C",
             border=ft.Border.all(3, "#7A5200" if primary else accent),
-            padding=ft.Padding.symmetric(vertical=11, horizontal=16),
+            padding=ft.Padding.symmetric(vertical=8, horizontal=14),
             on_click=on_click,
             content=content,
         )
 
-    target_line = f"TARGET  ~{target} cmH2O" if target else "TARGET  SET AFTER FIRST SESSION"
     info = ft.Container(
         bgcolor="#1A0A0C",
         border=ft.Border.all(2, accent),
         border_radius=ft.BorderRadius.all(4),
         padding=10,
-        content=ft.Column([mono(f"MODE    {label} ({short})", 12, accent), mono(target_line, 12)], spacing=4),
+        content=ft.Column(
+            [
+                mono(f"MODE    {label} ({short})", 12, accent),
+                mono(f"TIER    {tier}: " + " ".join(str(t) for t in TIERS[tier]), 11),
+                mono(f"RULES   {TRIES} TRIES . {ATTEMPT_SECONDS:.0f}S EACH", 11),
+                mono(f"BEST    {best if best is not None else '-'}", 11, AMBER),
+            ],
+            spacing=3,
+        ),
     )
     menu = ft.Column(
         [
             info,
             button(mono("START TRAINING", 17, "#1A0A0C"), lambda e: nav.game_countdown(mode), primary=True),
             button(howto_label, toggle_howto),
-            button(mono(f"SWITCH TO {'EXHALE' if mode == 'mip' else 'INHALE'}", 13), lambda e: nav.game_menu(other)),
+            button(mono(f"LEVEL TIER: {tier}  (TAP FOR {other_tier})", 12), switch_tier),
+            button(mono(f"SWITCH TO {'EXHALE' if mode == 'mip' else 'INHALE'}", 12), lambda e: nav.game_menu(other)),
         ],
-        spacing=10,
+        spacing=8,
         expand=4,
         scroll=ft.ScrollMode.AUTO,
         alignment=ft.MainAxisAlignment.CENTER,

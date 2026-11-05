@@ -67,6 +67,24 @@ CREATE TABLE IF NOT EXISTS consult_shares (
 
 CONSULT_IDX_V5 = "CREATE INDEX IF NOT EXISTS idx_shares_user ON consult_shares (user_id, revoked_at)"
 
+GAME_V6 = """
+CREATE TABLE IF NOT EXISTS game_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK (mode IN ('mip', 'mep')),
+    tier TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    hits INTEGER NOT NULL,
+    kills INTEGER NOT NULL,
+    best_cmh2o REAL NOT NULL DEFAULT 0,
+    won INTEGER NOT NULL DEFAULT 0,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    played_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+GAME_IDX_V6 = "CREATE INDEX IF NOT EXISTS idx_game_scores_user ON game_scores (user_id, mode, tier, score)"
+
 # version -> statements. Never edit an old entry; add a new version instead.
 MIGRATIONS = {
     1: [USERS_V1],
@@ -74,6 +92,7 @@ MIGRATIONS = {
     3: [SESSIONS_V3, SESSIONS_IDX_V3, TROPHIES_V3],
     4: ["ALTER TABLE user_profiles ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'"],
     5: [CONSULT_V5, CONSULT_IDX_V5],
+    6: [GAME_V6, GAME_IDX_V6],
 }
 
 

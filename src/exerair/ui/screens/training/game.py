@@ -1,10 +1,10 @@
 import asyncio
-import math
 
 import flet as ft
 
 from exerair.core import sprites as sp
-from exerair.services.history import target_cmh2o
+from exerair.core.game import AMMO_SLOTS, REPS_PER_MONSTER, Game
+from exerair.services.game import save_run
 
 MONO = "monospace"
 GOLD = "#E8D9A8"
@@ -12,19 +12,16 @@ BRIGHT = "#FFC627"
 PANEL = "#0F0F12"
 EDGE = "#6B5A2B"
 BLOOD = "#B3261E"
+DIM = "#3A1014"
 BG = ["#0D0204", "#2A0508"]
 MODE = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
+KEYMAP = {"arrowup": "up", "arrowright": "right", "arrowleft": "left", "w": "up", "d": "right", "a": "left"}
 
-REPS_PER_KILL = 5
-AMMO_MAX = 10
-HEALTH = 76
 FRONT_X = -0.85
 FRONT = {"offset": ft.Offset(FRONT_X, 0.0), "scale": 1.0}
 BACK = {"offset": ft.Offset(0.95, -0.2), "scale": 0.62}
 
 # ---- layout budget (logical px). Designed for a normal iPhone in landscape ----
-# iPhone 15: 852 x 393 (about 734 x 372 inside the safe area). The HUD must also fit
-# the shortest common landscape height, so everything below is sized to stay visible.
 MIN_SCREEN_H = 320
 PAD_V = 4
 GAP = 6
@@ -34,8 +31,8 @@ PANEL_PAD = 8
 PANEL_SPACING = 4
 GAUGE_H = 84
 GAUGE_INNER = GAUGE_H - 4
-# title, gauge, value row, "Target 70%", "~80 cmH2O", divider, rep
-PANEL_ROWS = (14, GAUGE_H, 22, 12, 12, 2, 18)
+# title, gauge, value row, target line, time line, divider, rep
+PANEL_ROWS = (14, GAUGE_H, 22, 14, 12, 2, 18)
 
 
 def panel_height() -> int:
@@ -62,23 +59,28 @@ def fill_overlay(content, alignment) -> ft.Container:
 
 
 def game_view(nav, mode: str) -> ft.Control:
-    """Breath Blaster HUD with a simulated shooting loop. Landscape only."""
+    """Breath Blaster. UP = reached the target, RIGHT = could not reach, LEFT = relaxed breath."""
+    page = nav.page
     user = nav.state.user
     label, short, accent = MODE[mode]
-    target = float(target_cmh2o(user, mode) or 40)
-    full_scale = target / 0.7            # gauge top = your best, target mark = 70%
+    game = Game(nav.state.tier)
+    scale_max = max(game.targets) * 1.05
     alive = {"v": True}
     tasks = []
-    st = {"phase": "charge", "p": 0.0, "ammo": AMMO_MAX, "reps": 0, "busy": False}
+    st = {"busy": False}
 
-    async def leave(e=None):
-        """Stop every animation first, then go back to the game menu."""
+    def stop_all():
         alive["v"] = False
+        page.on_keyboard_event = None
         for t in tasks:
             try:
                 t.cancel()
             except Exception:
                 pass
+
+    async def leave(e=None):
+        """Exit training: stop everything, back to the game menu (run is not scored)."""
+        stop_all()
         await asyncio.sleep(0.05)
         try:
             nav.game_menu(mode)
@@ -114,8 +116,12 @@ def game_view(nav, mode: str) -> ft.Control:
         )
         return {"kind": kind, "img": img, "box": box, "overlay": fill_overlay(box, ft.Alignment(0, 0.2))}
 
-    slots = {"front": make_slot("demon", FRONT), "back": make_slot("imp", BACK)}
-    layer = ft.Stack([slots["back"]["overlay"], slots["front"]["overlay"]], left=0, right=0, top=0, bottom=0)
+    slots = {"front": make_slot("demon", FRONT), "back": make_slot("imp", BACK) if game.monsters > 1 else None}
+
+    def layer_controls():
+        return [s["overlay"] for s in (slots["back"], slots["front"]) if s]
+
+    layer = ft.Stack(layer_controls(), left=0, right=0, top=0, bottom=0)
 
     gun_box = ft.Container(
         content=sprite_image("gun"),
@@ -129,27 +135,90 @@ def game_view(nav, mode: str) -> ft.Control:
         animate_opacity=ft.Animation(60, ft.AnimationCurve.LINEAR),
         animate_scale=ft.Animation(90, ft.AnimationCurve.EASE_OUT),
     )
-
-    cue = ft.Container(
-        visible=False,
-        bgcolor="#0F3D2E",
-        border=ft.Border.all(2, "#2DB84D"),
-        border_radius=ft.BorderRadius.all(4),
-        padding=ft.Padding.symmetric(vertical=4, horizontal=10),
-        content=mono("RELAX  .  TAKE A SLOW BREATH", 10, "#7CFFB2"),
+    red_flash = ft.Container(
+        left=0, right=0, top=0, bottom=0, bgcolor="#B3121B", opacity=0,
+        animate_opacity=ft.Animation(120, ft.AnimationCurve.LINEAR),
     )
-    cue_overlay = ft.Container(left=0, right=0, top=6, alignment=ft.Alignment.CENTER, content=cue)
 
+    # ---- time bar across the top of the scene ----
+    t_fill = ft.Container(expand=1000, height=4, bgcolor=BRIGHT)
+    t_rest = ft.Container(expand=1, height=4)
+    timer_bar = ft.Row([t_fill, t_rest], spacing=0, left=0, right=0, top=0, height=4)
+
+    # ---- message banner ----
+    banner_txt = mono("", 11, "#FFFFFF", text_align=ft.TextAlign.CENTER)
+    banner = ft.Container(
+        visible=False,
+        padding=ft.Padding.symmetric(vertical=5, horizontal=12),
+        border_radius=ft.BorderRadius.all(4),
+        content=banner_txt,
+    )
+    banner_overlay = ft.Container(left=0, right=0, top=10, alignment=ft.Alignment.CENTER, content=banner)
+    BANNER = {
+        "good": ("#0F3D2E", "#2DB84D", "#7CFFB2"),
+        "warn": ("#3A2A06", "#FFC627", "#FFE08A"),
+        "bad": ("#3D0A0A", "#B3121B", "#FF8A80"),
+    }
+
+    def show_banner(text: str, kind: str = "warn"):
+        bg, border, fg = BANNER[kind]
+        banner.bgcolor = bg
+        banner.border = ft.Border.all(2, border)
+        banner_txt.value = text
+        banner_txt.color = fg
+        banner.visible = True
+        banner.update()
+
+    def hide_banner():
+        banner.visible = False
+        banner.update()
+
+    # ---- top-right: monster + score, and exit ----
+    info_txt = mono("", 9, GOLD)
+    info_box = ft.Container(right=6, top=10, content=info_txt)
     exit_btn = ft.Container(
         left=6,
-        top=6,
+        top=10,
         padding=ft.Padding.symmetric(vertical=5, horizontal=10),
         bgcolor=ft.Colors.with_opacity(0.75, "#1A0A0C"),
         border=ft.Border.all(2, "#B3121B"),
         on_click=leave,
         content=ft.Row([ft.Icon(ft.Icons.CLOSE, color="#FF5E5E", size=14), mono("EXIT TRAINING", 10)], spacing=5),
     )
-    preview_tag = ft.Container(right=6, top=6, content=mono("UI PREVIEW", 9, GOLD))
+
+    # ---- on-screen D-pad (same inputs as the keyboard arrows) ----
+    def make_click(name):
+        async def handler(e):
+            press(name)
+        return handler
+
+    def key(icon, name=None):
+        return ft.Container(
+            width=30,
+            height=30,
+            bgcolor=ft.Colors.with_opacity(0.75, DIM),
+            border=ft.Border.all(1, EDGE),
+            border_radius=ft.BorderRadius.all(4),
+            alignment=ft.Alignment.CENTER,
+            on_click=make_click(name) if name else None,
+            content=ft.Icon(icon, size=16, color="#FFFFFF") if icon else None,
+        )
+
+    dpad = ft.Container(
+        right=6,
+        bottom=6,
+        content=ft.Column(
+            [
+                mono("UP fire", 8, BRIGHT),
+                mono("RIGHT can't", 8, "#FF8A80"),
+                mono("LEFT relax", 8, "#7CFFB2"),
+                ft.Row([ft.Container(width=30, height=30), key(ft.Icons.KEYBOARD_ARROW_UP, "up"), ft.Container(width=30, height=30)], spacing=2),
+                ft.Row([key(ft.Icons.KEYBOARD_ARROW_LEFT, "left"), key(None), key(ft.Icons.KEYBOARD_ARROW_RIGHT, "right")], spacing=2),
+            ],
+            spacing=2,
+            horizontal_alignment=ft.CrossAxisAlignment.END,
+        ),
+    )
 
     viewport = ft.Container(
         expand=True,
@@ -163,8 +232,11 @@ def game_view(nav, mode: str) -> ft.Control:
                 layer,
                 fill_overlay(gun_box, ft.Alignment(0, 1.0)),
                 fill_overlay(flash_box, ft.Alignment(0, 0.12)),
-                cue_overlay,
-                preview_tag,
+                red_flash,
+                timer_bar,
+                banner_overlay,
+                info_box,
+                dpad,
                 exit_btn,  # last, so nothing sits on top of it
             ],
             expand=True,
@@ -177,7 +249,10 @@ def game_view(nav, mode: str) -> ft.Control:
         left=0, right=0, bottom=0, height=0, bgcolor=BLOOD,
         animate=ft.Animation(120, ft.AnimationCurve.LINEAR),
     )
-    target_line = ft.Container(left=0, right=0, bottom=GAUGE_INNER * 0.7, height=3, bgcolor=BRIGHT)
+    target_line = ft.Container(
+        left=0, right=0, bottom=GAUGE_INNER * game.target / scale_max, height=3, bgcolor=BRIGHT,
+        animate_position=ft.Animation(300, ft.AnimationCurve.EASE_OUT),
+    )
     gauge = ft.Container(
         width=38,
         height=GAUGE_H,
@@ -187,7 +262,9 @@ def game_view(nav, mode: str) -> ft.Control:
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=ft.Stack([fill, target_line], width=34, height=GAUGE_INNER),
     )
-    rep_txt = mono(f"Rep 0/{REPS_PER_KILL}", 14)
+    target_txt = mono(f"Target {game.target} cmH2O", 10, BRIGHT, text_align=ft.TextAlign.CENTER)
+    time_txt = mono(f"Time {game.time_left:.1f}s", 9, GOLD, text_align=ft.TextAlign.CENTER)
+    rep_txt = mono(f"Rep 0/{REPS_PER_MONSTER}", 14)
     gauge_col = ft.Column(
         [
             ft.Row([gauge], alignment=ft.MainAxisAlignment.CENTER),
@@ -210,8 +287,8 @@ def game_view(nav, mode: str) -> ft.Control:
             [
                 mono("Breath Pressure", 11, GOLD, text_align=ft.TextAlign.CENTER),
                 gauge_col,
-                mono("Target 70%", 10, BRIGHT, text_align=ft.TextAlign.CENTER),
-                mono(f"~{target:.0f} cmH2O", 9, GOLD, text_align=ft.TextAlign.CENTER),
+                target_txt,
+                time_txt,
                 ft.Container(height=2, bgcolor=EDGE),
                 ft.Row([rep_txt], alignment=ft.MainAxisAlignment.CENTER),
             ],
@@ -222,7 +299,8 @@ def game_view(nav, mode: str) -> ft.Control:
     )
 
     # ================= bottom bar: health + ammo =================
-    hearts_on = round(HEALTH / 20)
+    hearts = [ft.Icon(ft.Icons.FAVORITE, color=BLOOD, size=12) for _ in range(5)]
+    health_txt = mono("100%", 14)
     health_panel = ft.Container(
         expand=True,
         padding=ft.Padding.symmetric(vertical=4, horizontal=10),
@@ -232,59 +310,139 @@ def game_view(nav, mode: str) -> ft.Control:
         content=ft.Row(
             [
                 ft.Icon(ft.Icons.FAVORITE, color=BLOOD, size=26),
-                ft.Column([mono("Health", 10, GOLD), mono(f"{HEALTH}%", 14)], spacing=0),
-                ft.Row(
-                    [ft.Icon(ft.Icons.FAVORITE if i < hearts_on else ft.Icons.FAVORITE_BORDER, color=BLOOD, size=12) for i in range(5)],
-                    spacing=2,
-                ),
+                ft.Column([mono("Health", 10, GOLD), health_txt], spacing=0),
+                ft.Row(hearts, spacing=2),
             ],
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
 
-    def bullet(filled=True):
+    def bullet():
         return ft.Container(
             width=6,
             height=18,
-            bgcolor="#E0B04A" if filled else "#3A3320",
+            bgcolor="#3A3320",
             border_radius=ft.BorderRadius(top_left=3, top_right=3, bottom_left=0, bottom_right=0),
         )
 
-    bullets = [bullet() for _ in range(AMMO_MAX)]
-    ammo_txt = mono(f"{AMMO_MAX}/{AMMO_MAX}", 14)
-    ammo_row = ft.Row(
-        [bullet(), ft.Column([mono("Ammo", 10, GOLD), ammo_txt], spacing=0), ft.Row(bullets, spacing=3)],
-        spacing=8,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
+    bullets = [bullet() for _ in range(AMMO_SLOTS)]
+    ammo_txt = mono("", 14)
     ammo_panel = ft.Container(
         expand=True,
         padding=ft.Padding.symmetric(vertical=4, horizontal=10),
         bgcolor=PANEL,
         border=ft.Border.all(2, EDGE),
         border_radius=ft.BorderRadius.all(6),
-        content=ammo_row,
+        content=ft.Row(
+            [bullet(), ft.Column([mono("Ammo", 10, GOLD), ammo_txt], spacing=0), ft.Row(bullets, spacing=4)],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
     )
     bottom_bar = ft.Row([health_panel, ammo_panel], spacing=GAP, height=BAR_H)
 
     # ================= HUD updates =================
-    def set_ammo(n: int):
+    def paint_hud():
+        """Sets every HUD control from the game state (no update calls)."""
         for i, b in enumerate(bullets):
-            b.bgcolor = "#E0B04A" if i < n else "#3A3320"
-        ammo_txt.value = f"{n}/{AMMO_MAX}"
-        ammo_panel.update()
+            if i < game.ammo:
+                b.bgcolor = "#3DDC84" if game.bonus else "#E0B04A"
+            else:
+                b.bgcolor = "#3A3320"
+        ammo_txt.value = f"{game.ammo}/{AMMO_SLOTS}"
+        on = (game.health + 19) // 20
+        for i, h in enumerate(hearts):
+            h.icon = ft.Icons.FAVORITE if i < on else ft.Icons.FAVORITE_BORDER
+        health_txt.value = f"{game.health}%"
+        info_txt.value = f"MONSTER {game.monster_number}/{game.monsters}   SCORE {game.score}"
+        target_txt.value = f"Target {game.target} cmH2O"
+        target_line.bottom = GAUGE_INNER * game.target / scale_max
+        rep_txt.value = f"Rep {game.rep}/{REPS_PER_MONSTER}"
 
-    def set_rep(n: int):
-        rep_txt.value = f"Rep {n}/{REPS_PER_KILL}"
-        rep_txt.update()
+    def refresh_hud():
+        paint_hud()
+        for c in (ammo_panel, health_panel, info_box, target_txt, target_line, rep_txt):
+            c.update()
 
-    def draw_pressure(p: float):
-        fill.height = GAUGE_INNER * min(p / full_scale, 1.0)
-        num.value = f"{p:.0f}"
+    def draw_pressure(value: float):
+        fill.height = GAUGE_INNER * min(value / scale_max, 1.0)
+        num.value = f"{value:.0f}"
         gauge_col.update()
 
+    def draw_timer():
+        if game.phase == "aim":
+            frac = game.time_left / game.attempt_seconds
+            time_txt.value = f"Time {game.time_left:.1f}s"
+            urgent = game.time_left < 3
+        else:
+            frac, urgent = 0.0, False
+            time_txt.value = "Time --"
+        a = int(frac * 1000)
+        t_fill.visible = a > 0
+        t_fill.expand = max(a, 1)
+        t_rest.expand = max(1000 - a, 1)
+        t_fill.bgcolor = "#FF5E5E" if urgent else BRIGHT
+        timer_bar.update()
+        time_txt.update()
+
+    paint_hud()
+
     # ================= effects =================
+    def approach_start():
+        """The monster creeps closer for as long as the clock runs."""
+        box = slots["front"]["box"]
+        box.animate_scale = ft.Animation(int(game.attempt_seconds * 1000), ft.AnimationCurve.LINEAR)
+        box.scale = 1.12
+        box.update()
+
+    def approach_reset():
+        box = slots["front"]["box"]
+        box.animate_scale = ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+        box.scale = 1.0
+        box.update()
+
+    async def gauge_to(value: float):
+        draw_pressure(value)
+        await asyncio.sleep(0.45)
+        draw_pressure(0)
+
+    async def fire_fx(reached: int):
+        f = slots["front"]
+        await gauge_to(reached)
+        flash_box.opacity, flash_box.scale = 1, 1.0
+        gun_box.offset = ft.Offset(0, 0.10)
+        flash_box.update()
+        gun_box.update()
+        await asyncio.sleep(0.07)
+        flash_box.opacity, flash_box.scale = 0, 0.6
+        gun_box.offset = ft.Offset(0, 0)
+        flash_box.update()
+        gun_box.update()
+        f["img"].src = sp.get(f["kind"], "flash").b64
+        f["img"].update()
+        for dx in (0.07, -0.07, 0.04, 0.0):
+            f["box"].offset = ft.Offset(FRONT_X + dx, 0.0)
+            f["box"].update()
+            await asyncio.sleep(0.05)
+        f["img"].src = sp.get(f["kind"]).b64
+        f["img"].update()
+
+    async def miss_fx(reached: int):
+        f = slots["front"]
+        await gauge_to(reached * 0.55)
+        f["box"].animate_scale = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
+        f["box"].scale = 1.3
+        red_flash.opacity = 0.35
+        f["box"].update()
+        red_flash.update()
+        await asyncio.sleep(0.18)
+        f["box"].scale = 1.0
+        red_flash.opacity = 0
+        f["box"].update()
+        red_flash.update()
+        await asyncio.sleep(0.15)
+
     async def kill_fx():
         f, b = slots["front"], slots["back"]
         f["box"].animate_offset = ft.Animation(450, ft.AnimationCurve.EASE_IN)
@@ -293,50 +451,144 @@ def game_view(nav, mode: str) -> ft.Control:
         f["box"].scale = 0.85
         f["box"].update()
         await asyncio.sleep(0.5)
+        if b is None:
+            return
         b["box"].animate_offset = ft.Animation(550, ft.AnimationCurve.EASE_IN_OUT)
         b["box"].animate_scale = ft.Animation(550, ft.AnimationCurve.EASE_IN_OUT)
         b["box"].offset = FRONT["offset"]
         b["box"].scale = 1.0
         b["box"].update()
         await asyncio.sleep(0.6)
-        fresh = make_slot("demon" if b["kind"] == "imp" else "imp", BACK, hidden=True)
+        fresh = None
+        if game.monsters - game.kills - 1 > 0:
+            fresh = make_slot("demon" if b["kind"] == "imp" else "imp", BACK, hidden=True)
         slots["front"], slots["back"] = b, fresh
-        layer.controls = [fresh["overlay"], b["overlay"]]
+        layer.controls = layer_controls()
         layer.update()
-        await asyncio.sleep(0.05)
-        fresh["box"].opacity = 1
-        fresh["box"].update()
+        if fresh:
+            await asyncio.sleep(0.05)
+            fresh["box"].opacity = 1
+            fresh["box"].update()
         b["box"].animate_offset = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
         b["box"].animate_scale = ft.Animation(200, ft.AnimationCurve.EASE_OUT)
-        st["reps"] = 0
-        set_rep(0)
 
-    async def shot_fx(kill: bool):
+    async def eaten_fx(reached: int):
+        f = slots["front"]
+        await gauge_to(reached * 0.55)
+        f["box"].animate_scale = ft.Animation(350, ft.AnimationCurve.EASE_IN)
+        f["box"].animate_offset = ft.Animation(350, ft.AnimationCurve.EASE_IN)
+        f["box"].scale = 3.2
+        f["box"].offset = ft.Offset(0, -0.1)
+        red_flash.opacity = 0.6
+        f["box"].update()
+        red_flash.update()
+        show_banner("YOU WERE EATEN", "bad")
+        await asyncio.sleep(1.7)
+
+    def stop_input():
+        alive["v"] = False
+        page.on_keyboard_event = None
+
+    async def finish():
+        """Save the run, then show the results (high scores)."""
+        stop_input()
+        summary = game.summary()
+        result = save_run(user.id, mode, summary)
+        nav.game_results(mode, summary, result)
+
+    async def apply_event(ev: str, reached: int):
         try:
-            f = slots["front"]
-            flash_box.opacity, flash_box.scale = 1, 1.0
-            gun_box.offset = ft.Offset(0, 0.10)
-            flash_box.update()
-            gun_box.update()
-            await asyncio.sleep(0.07)
-            flash_box.opacity, flash_box.scale = 0, 0.6
-            gun_box.offset = ft.Offset(0, 0)
-            flash_box.update()
-            gun_box.update()
-            f["img"].src = sp.get(f["kind"], "flash").b64
-            f["img"].update()
-            for dx in (0.07, -0.07, 0.04, 0.0):
-                f["box"].offset = ft.Offset(FRONT_X + dx, 0.0)
-                f["box"].update()
-                await asyncio.sleep(0.05)
-            f["img"].src = sp.get(f["kind"]).b64
-            f["img"].update()
-            if kill and alive["v"]:
-                await kill_fx()
+            approach_reset()
+            if ev in ("hit", "kill", "win"):
+                await fire_fx(reached)
+                if ev == "hit":
+                    refresh_hud()
+                    approach_start()
+                elif ev == "kill":
+                    rep_txt.value = f"Rep {REPS_PER_MONSTER}/{REPS_PER_MONSTER}"
+                    rep_txt.update()
+                    await kill_fx()
+                    refresh_hud()
+                    approach_start()
+                else:
+                    rep_txt.value = f"Rep {REPS_PER_MONSTER}/{REPS_PER_MONSTER}"
+                    rep_txt.update()
+                    await kill_fx()
+                    refresh_hud()
+                    show_banner("YOU WIN!", "good")
+                    await asyncio.sleep(1.6)
+                    await finish()
+                    return
+            elif ev == "retry":
+                await miss_fx(reached)
+                refresh_hud()
+                show_banner("TRY AGAIN", "warn")
+                await asyncio.sleep(0.7)
+                hide_banner()
+                approach_start()
+            elif ev == "need_relax":
+                await miss_fx(reached)
+                refresh_hud()
+                draw_timer()
+                show_banner("OUT OF TRIES - RELAX, SLOW BREATH, PRESS LEFT", "good")
+            elif ev == "bonus":
+                refresh_hud()
+                show_banner("+1 AMMO - FINAL TRY!", "warn")
+                await asyncio.sleep(0.9)
+                hide_banner()
+                approach_start()
+            elif ev == "eaten":
+                await eaten_fx(reached)
+                refresh_hud()
+                await finish()
+                return
         except Exception:
             pass
         finally:
-            st["busy"] = False
+            if not game.over:
+                st["busy"] = False
+
+    # ================= input =================
+    def press(name: str):
+        if st["busy"] or game.over or not alive["v"]:
+            return
+        reached = game.target                      # target before the rep advances
+        action = {"up": game.fire, "right": game.miss, "left": game.relax}.get(name)
+        if action is None:
+            return
+        ev = action()
+        if ev == "ignored":
+            return
+        if ev == "bonus":
+            hide_banner()
+        st["busy"] = True
+        tasks.append(page.run_task(apply_event, ev, reached))
+
+    async def on_key(e):
+        k = str(getattr(e, "key", "")).lower().replace(" ", "")
+        name = KEYMAP.get(k)
+        if name:
+            press(name)
+
+    page.on_keyboard_event = on_key
+
+    async def ticker():
+        try:
+            await asyncio.sleep(0.4)
+            approach_start()
+            while alive["v"]:
+                await asyncio.sleep(0.1)
+                if game.over:
+                    return
+                paused = st["busy"]
+                ev = game.tick(0.1, paused=paused)
+                if not paused:
+                    draw_timer()
+                if ev:
+                    st["busy"] = True
+                    tasks.append(page.run_task(apply_event, ev, game.target))
+        except Exception:
+            return
 
     async def flicker():
         try:
@@ -351,47 +603,8 @@ def game_view(nav, mode: str) -> ft.Control:
         except Exception:
             return
 
-    async def preview():
-        """Simulated breathing: charge -> fire -> ... -> ammo empty -> relax -> refill."""
-        try:
-            relax = 0
-            while alive["v"]:
-                await asyncio.sleep(0.1)
-                if not alive["v"]:
-                    return
-                if st["busy"]:
-                    continue
-                if st["phase"] == "charge":
-                    st["p"] += target * 0.07
-                    if st["p"] >= target:
-                        st["p"] = 0.0
-                        st["ammo"] -= 1
-                        st["reps"] += 1
-                        set_ammo(st["ammo"])
-                        set_rep(st["reps"])
-                        st["busy"] = True
-                        kill = st["reps"] >= REPS_PER_KILL
-                        tasks.append(nav.page.run_task(shot_fx, kill))
-                        if st["ammo"] == 0:
-                            st["phase"], relax = "relax", 0
-                            cue.visible = True
-                            cue.update()
-                else:
-                    relax += 1
-                    st["p"] = target * 0.2 * (1 + math.sin(relax / 4)) / 2
-                    if relax % 6 == 0 and st["ammo"] < AMMO_MAX:
-                        st["ammo"] += 1
-                        set_ammo(st["ammo"])
-                    if st["ammo"] == AMMO_MAX and relax > 36:
-                        st["phase"], st["p"] = "charge", 0.0
-                        cue.visible = False
-                        cue.update()
-                draw_pressure(st["p"])
-        except Exception:
-            return
-
-    tasks.append(nav.page.run_task(preview))
-    tasks.append(nav.page.run_task(flicker))
+    tasks.append(page.run_task(ticker))
+    tasks.append(page.run_task(flicker))
 
     body = ft.Column(
         [ft.Row([viewport, panel], expand=True, spacing=GAP), bottom_bar],
