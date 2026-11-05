@@ -67,11 +67,7 @@ def countdown_view(nav, mode: str) -> ft.Control:
         content=num_box,
     )
     pips = [ft.Container(width=12, height=12, bgcolor=AMBER) for _ in COUNTDOWN]
-    info = mono(
-        f"{label} MODE  .  TARGET ~{target} cmH2O" if target else f"{label} MODE",
-        12,
-        accent,
-    )
+    info = mono(f"{label} MODE  .  TIER {nav.state.tier}", 12, accent)
 
     async def run():
         try:

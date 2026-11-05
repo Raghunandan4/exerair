@@ -20,6 +20,7 @@ from exerair.ui.screens.training.countdown import countdown_view
 from exerair.ui.screens.training.game import game_view
 from exerair.ui.screens.training.intro import intro_view
 from exerair.ui.screens.training.menu import menu_view
+from exerair.ui.screens.training.results import results_view
 from exerair.ui.state import AppState
 
 
@@ -61,6 +62,7 @@ class Navigator:
         if landscape != self._landscape:
             (enter_landscape if landscape else exit_landscape)(self.page)
             self._landscape = landscape
+        self.page.on_keyboard_event = None
         self._build = build
         self._show(build())
 
@@ -109,6 +111,9 @@ class Navigator:
 
     def game(self, mode: str):
         self._go(lambda: game_view(self, mode), landscape=True)
+
+    def game_results(self, mode: str, summary: dict, result: dict):
+        self._go(lambda: results_view(self, mode, summary, result), landscape=True)
 
     def consult(self, e=None):
         self._go(lambda: consult_view(self))
