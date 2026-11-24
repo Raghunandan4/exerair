@@ -1,77 +1,86 @@
 """Pixel-art demons for the level track (48 x 64 px, palette PNGs stored as base64).
 
-purple = monsters 1, red = monster 2, brown = monster 3 on the level track.
+Three hand-made colours (purple, red, brown) are stored; the other kinds are the same drawing
+with the body colours rotated to a new hue (eyes, horns, teeth and outlines stay as they are).
 The white-ish hit-flash image is made from the same PNG by lightening its palette.
 """
 
 import base64
+import colorsys
 import struct
 import zlib
 
 W, H = 48, 64
-KINDS = ("purple", "red", "brown")
+
+# kind -> (hue shift in degrees, brightness multiplier), applied to the red drawing
+VARIANTS = {
+    "green": (120, 1.0),
+    "blue": (215, 1.05),
+    "teal": (170, 1.0),
+    "lime": (80, 1.1),
+    "indigo": (250, 1.1),
+    "magenta": (300, 1.2),
+}
+# ladder order: neighbours always differ (the 10th target reuses purple, far from the first)
+KINDS = ("purple", "red", "brown", "green", "blue", "magenta", "teal", "lime", "indigo")
 
 _ART = {
     "purple": (
-        "iVBORw0KGgoAAAANSUhEUgAAADAAAABABAMAAACuDul1AAAAMFBMVEX///////3+///azrGNPmSMO2NeIUJcIUFc"
-        "IT9aIUFZHz8zECgyECgSBg4QBg4AAABHR0cOAAAAEHRSTlP///////////////////8A4CNdGQAAA+lJREFUeNpd"
-        "lF+IlFUYxn/n3W9UptE9K/1BcWfPDirSRVmEF2E7345uQYRO0YUEUYbYTRfiRdGdQhDd2CoFERGDIXSV458gMvVz"
-        "S6ubZZe0ZP/Mnl1DKmw8brOCO7PndPE5224HDhzO8z7ned+X87wqAPWbOcPiupoVAyqA38YDl8BbKIDfRnYIBJAK"
-        "c44w9um34zX4FY4DEQDa7apkB7Ud0ft5HQ3pU4QBh2zss+UR9c+XsP406VOoo+BxoWqn/wB1jDaABmquH3zSzi0F"
-        "1mmITRUowzrDojigLBpYBWoJQwYZyABQr3CUJYxIXr1xAWBfdtVSDdYUVuU1wtv+6uAygPqJV6rGv7NzD3eWAbN6"
-        "RFbE/Clpxf9peGZ3CqHy3g/NB+9nmQb4PXQ87hDPgCotZaDCuzFANv6xtEw8tA8U2zfpuvbxZPfoZPfo+Lnb6UU7"
-        "cEtCgwa0zuhl4vDbykaukWtkI/M/IEw9lWvkGrkZltUBiisV2L+YgwrA7XRrB0oDd0zKCG+uvGfCwPkdF+JkJ4qk"
-        "39yvw6yTqx3H1BCXCwlhPl4scMbWc7VcrMoLeYCTbY1rhwHpUQaslFrhIbfRIMAjEmQv08xsnaIjuZw5hQYBP+Z7"
-        "/ec4/GzGBIpJ8dIwqIDfA/SomxsoU43Kt/TcQqYfgesF2Sw3eMsQVeHU2bkgC5aIcAjWj4W7pz23wO/Iqq+LumaE"
-        "ADJE7181iSDsuHi3UfQOhImIA3kE8S8A1XIyoSS56ITmhp4jluFCXSqgOl38ZGeinkf8iZkY0LZz11aArjB7Ko4z"
-        "w8KE/4JwgHqmakE4qZrFZki7m5fujzCN9H+VLhJncCKsEDt1xvfYbpM2NY5JlEUtfJNMZ+71/r79Uu+mcYjUbgfw"
-        "vYixoa8XbC+TQOtpB6D2CoAX27KF1DmXAfXdeS0AF2qbHbV5T4aoqdHnSh1O/CEMakwrFDSdeZaqK3UwJcQywvuf"
-        "SIhBWGvHZg8aCbuDcCWvxcZGKtCHN5t4cYKvRq0wbwt+0I6KIUqgpvWUbr00bgTFJPqn1Z2EPhzi6iOZsypC5EOe"
-        "M8fkwGrU0MvaoJDOcogLgmNCnAwyY7iTsSSgE7QWYNgCI89YeaJpVFHhyjgnqIPaa+icBq1pKqCZJERkjkQbXAs1"
-        "03cT5zKhC+a2Rwjz5K8bZF/eAjRxFIgShC0fLGjk78/uG2YaQN4wAq/9rPBd2NRhJmjk4btOAA6zEuLUlUE5KbT9"
-        "YViNDKWUXBMMOAEU3Cr5bgBpzbVHG3IckBq/PAYQBQ08qpSAMbCGQjqF+nMOENUeMkJtDV2sjabc8pHhnUOLrjvV"
-        "6VLuv5VUlpgOSX8UAAAAAElFTkSuQmCC"
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAABABAMAAACuDul1AAAAMFBMVEX///////3+///f2cqMQWR+NFleIUJcIUFc"
+        "IT9aIUFKGDYzECgcCBUQBg7+1SYAAAAVbq6jAAAAEHRSTlP///////////////////8A4CNdGQAAA65JREFUeNpd"
+        "lE9oXFUYxX/ve/c1f1rq0KhY0XCdpkhME6cW7KJSr6PVhbQMLdKVpYikGxdjoQhu1I0ixRIrInUVCoKbypgWKlLD"
+        "pVSkSPSZNI0xYfKaapZlqJIhee/d5+LNhEzv7nLu+c537z3f8TKgvrpNs7Fu9YoGLwP3PL3XwUVQ3NgJIOOsRri/"
+        "vv5xoQ634SKgACg0ToyvjxWWw8IoJylAXgr3agPvkSORWZJ/v4XHJ8hLIZ9Dxv2H7J07f4J3njYAQOPeXnBhe5sD"
+        "gwUwxRpQgZ2aDXHA+80VgO5OhoxxKD9yb5zzbGIo7827kwBvr3dvZpD2delCJtmo+/vDDoD0+96TT7lTW/o6NfCx"
+        "W7cY1rdudN/SSFn9VE5k4+bGC6qDMQjT22ue2ESJ3sxA3PtVgG6z0inu/HZx3aEhY7an55Oedz/ubhQ7GYM1mjQz"
+        "tk20GF7WQuZWu9aaPc3uhx8E3NLxnmZPs/c6DwDU18dhVPRmoE7nEp135U51rZU49NPLk8a+Athy21fvMSMjt/ao"
+        "RPUvG+JAyq12Z8I0nkoMxvUD1Noas1XAf9bTEEnZpQEDGgG6fPzT/MGyXkLsRBC1bu7m01J6DnCyW0PFalsHL8O9"
+        "BpSY24PBKpOgnCojMLfP3+/P8I5GWbBXFOIiFK4KO1Oa0/dIoL8YJzcMdS0A/mVK85MyAFnRBso4QFgMqA7jI+4J"
+        "oGbsImInI0U8xGcwtS+UWgWvgHFYDiDumxkDMJ0dLLWe0BoT1IVf0y+gShzYCARLbOLWnw/7T36J/gfAUbaYABC6"
+        "/PD3y64SHdb5SxiDJcJLr9rpYK00+/rE3oFFUBgArnvZbJU3Fpgd8hEHvBgAMCC528I4LOYW+xng2mT+UZem9kM9"
+        "dihUDFwrC+KqlJCbiOdB0tCHqFEW6kLFD/nqgu9eAmFHtCCntWAQrg7jR5WSfw4O4vRuKot8F0XCWngsHYumpYKy"
+        "UIeI5OiiFoRL8EusyQ7SQHChuoLC/+i5H44HH7inV/7jbnlF39f0bX8MvUuAxV3IGKEGFWEB25qPqRoQHo6kmGgM"
+        "YABBzpAC3AVdIAGIrUURnA2GiCE8skKjoQCCAwHCGiPzmuDMSASQAEUCizB4IQU/PtuamNyfb2mBkzchbXkcpQF5"
+        "dDUSgPN0wdGNTJZie5w1Dr8WAZAkeQa05jw+lg4DSKLa0YZcBFTKzAjAAADPIAJaQ8K+fNp1AiCyEWTRlKPADhXR"
+        "GQAuAkTXAfKU+R/YY2R2CuZUCAAAAABJRU5ErkJggg=="
     ),
     "red": (
-        "iVBORw0KGgoAAAANSUhEUgAAADAAAABABAMAAACuDul1AAAAMFBMVEX///////3+///m1LLNTjvLTjieJySgJiWe"
-        "JieeJiVgFRlgFBhgExkcCAocBwoAAABPP57/AAAAEHRSTlP///////////////////8A4CNdGQAABCNJREFUeNpd"
-        "lE9sFFUcxz/vzYwQ2u2+3VIS0oa+douJJOiwhSZe6BJIvRgZasGr8ahRMBo9yAFiQmLCAUyMidG4eqRgtkQOHqor"
-        "JF6UdiokEvtv2tIgwXZf2ULA3Z3nYdu6dZJ3mHzf9/f9/n6/ma+wwMzjDsXGc3fbQw3CQtxH089gTYlusAfYdh0k"
-        "IPM8MsSTw5fuz8IifEsdQClemZkqksx/MlsKUFAvRTxg2NqSU/G4cn+A9pF1hrwIT+I4lL1dL4L4BsDdMFNKJ8Ge"
-        "WX+VAOxR0LowAc7rsFP9x7DgUMtOo++AaGDIC/TGGnO4bAtcpEFjh/joGvR+J99/spVG4IH6p//HlawdqEVnNgHb"
-        "5WfFZ16Y/fA455xGV/wdh7hnnSo4V+rzFBaAO3PnnaGDo/NC5tjfYJdn33bsTG0BLZGqUUPkJs77AE1fi00aFI+w"
-        "1mpyEyDyJBLhdCIcI72ZsXOYMmWQC5pGV/BnWzlRbl7dtvp/IF7JJMqJcvM8mzoHaX/Jd3NkvXSdUVo7oEwKWNF1"
-        "hj2B22EGb/SH+0aHrHpYGNTrO+flKPeIG4dWMiMPw+johl0vCD19OfDt2F5aurvsusZfNy+w5anTOfhTOiLth4Hp"
-        "0QgLU+9UWpdaO+WuzDSehuRKj0aC/aoaJAaXbqUcdTuqxNWpMLUMLtiO324vRvURGi9tXF2SIOFeIVioHOekAhhb"
-        "JmJ4JkLY+CV0hM7e0NrP7/XibPV6lqufuhAU7vlhFDk5QGq+9JqNCnC5f+34cCgsWTCISA/FNYc4kiw3XfZkD9yM"
-        "iO10bWYyLWSEcm1+xa3aSY59r7EtrY7GUFDhgogH3KpX2xU50tf+UqEvmRQQz3dL65+m6eAiAbAU+TTbuYh0i3DF"
-        "H5FYLRJc8aCowz7XJCThXJe0b3a5VTIFgAw+lV9TKqZfSLl/1Z5hur5PB7ycKM6OTR2SPJg8ls/h1xEfPA5lsq6S"
-        "iKHhA0WnLagZsCEUmqzqwoj4gwm3PcJr2q2hxjPtNtpdzCGlDT+uqC8uYVrqGte2vtaZqyAk3umh8GR/hbUv7ajV"
-        "cyGMS94KClt8452aDjeyYN+i2CfiAXjv83Pvil49syJqfZ10jyXVREaKPIxe5GSLjnperQVA2hcTfpfEuGjkBVNI"
-        "RqgCYBRdRkloPlxQMUF3Kp0p+1UiDFWMRKaKbai2kclxOpXjoBWVhcu4xKWaMo/al6QwQtecimeU166VhMPyrnbm"
-        "RUt9XF6kWvGKRvLcifgUiYOJ7FoTuwzIN7SE4OkI0rgpINZQwKZ3PI4kwFmWix2jIcgCcaBkeiNegd9z9d9VSoNe"
-        "AwQQxLdUfVGqftVFXgUobFnTTpjtsEcICUqB4ikoixwvo0CK9cgw6OdnfcbmfOZMYzLEESD1skmVVD1l/gUuZp95"
-        "+cfi0wAAAABJRU5ErkJggg=="
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAABABAMAAACuDul1AAAAMFBMVEX///////3+///bpYzNTjukLCegJiWeJiee"
+        "JiWgJSZzGRxgFBhQEBQcCAr+1ScAAAAJLh3mAAAAEHRSTlP///////////////////8A4CNdGQAAA5dJREFUeNpd"
+        "lMFrXFUUxn9z7n0kDlN9ieBK29sxmxZDn23sphYebYqCVF4KtTvpTsRKg/oHdC+FqbrpLnQrlgERF03kWVoUYtJr"
+        "UwxSmdykEVfqKEMx5L77XLyZdKZ3d+7Hd75zOOc7tRLoPG4Y9t6DuhiolRCOU78NwUFzLxJAFnjsCA+/vP6wA7/A"
+        "DUD3+e8u7LaZbO+/wMXqo1YC4TiM70viIJ3oR6jfpkqFLMB/tYBg3qTKVAEA/D0JyJVBWAGHgfhRB8igbhgSJ2K6"
+        "6zDjowxZIAldTNZloZIYaES1S03g5/jc+PgwAx8/c5m/knA+uCsjgNLX6hcn7Dv6+WJEg8K7fdEcu/tQK0Odw/rm"
+        "VTlztr1RUxlTZggIb4iYA5vlQZXIKYb7SOynKUB9YVQDO8vo6wPSotHIf2rkSzRHGYcW6dEDdd+MVAW/Rr1Gr9Gr"
+        "66eB4GYavUavsdWP9ROxu60m5/fmUyuBztMVmYoR3kOdzD9ZfbU9d2+mCJE92gfQ/mRu1raiubV/bGIfZXvlqhSd"
+        "3coofUpxLCsGGuudFmM7curIxlbMo8wZpgwaiL4g2pHmBsm/qAwz6Dws+vTEbHAToOKi2F22dCrxP1Hf+2peXaVU"
+        "lPQZ63l6x89yOQYoChwrqw4hzMMO/vS1GEBZ3lo6ltxEQ5r/YFyOdIEyYTk6AAnCwzuzOw6qOdQsr00fLAhO8H5R"
+        "61lwMaF0fmVFBWVBhxztWcRsd5HNWCeAddwX2sprnfI7MbwdA0TJWRLBfIh/5Q4nAe5DKKxFTaP5o4WypN9pcIAw"
+        "rWjTFN43uuBMDtAFiq8UhckQmZoq57nVn51DZbh7xfI5wS8etAkZ2MppCjOjIgRO/7ZtZTvFQGkhLyABCfmSfpFg"
+        "cwPUYPfEKm2SjtD+2Lvr1+HZSuWbsQsmK0DQV19285lnsgIyEpdDLlxK3Zjp6vn8yV6lX5MKrbz4wH3rPzdsll0g"
+        "WMgsIi24+RnzhXHNmTip9tAmTQGFQbfIn3M42/cXCBRHczzp6YnJpsHTBjwIOl3TIPlSiXFoMigeLKPxObOwf7us"
+        "dTFQKFDTCoFT+q6JtkOtfyMsTVQb4dAFP8/u6+FIv4lpQD4yAhd3LLqrJoCQQBvkhcdOAM7h7Us5IJYiQ5oDfxhg"
+        "O+1WGqqKB2ZMPfGIDzVyAyAf6394DRxGNH2j7EAMZWVKGbq7adhICZvV6IfulQPEdBhsN/8D5NFkgzgEn/YAAAAA"
+        "SUVORK5CYII="
     ),
     "brown": (
-        "iVBORw0KGgoAAAANSUhEUgAAADAAAABABAMAAACuDul1AAAAMFBMVEX///////3+///RvZewckOETyqGTiuETiyE"
-        "TiqETiiDTixdNR9SLhwZDgobCgkAAAAqZZQoAAAAEHRSTlP///////////////////8A4CNdGQAAA+pJREFUeNpd"
-        "lE1sFVUUx3/3zkxfX2vppS0kGk0uBRdPhU6RyKbAYKqSgPJQoq4McWFiXLSYmGhiSIkhbjA8KokfC9PgQpP6UYWu"
-        "ABmKYgy1DPAC8SN1DEtLuYW+0td5M+PivZY+zuqe+7v/e+7JPeeIFJice0CzZMUmqUGkkDxF0xgkIXQueRKQQ8yF"
-        "JH8NDw9PwjU4DtgAKPPaUGUExDjsQ0H1KpJnDdnnWw0I6yt46EeqVyGPwt0zpgUqGRCDLAIAZoQL1tCiWwU5BW23"
-        "jkGchwc1S8EBJ9UKbKteIQvVpyDUEIPLAEIcBSDdns0uV4CyPxIiVXtTU6huLMbw3jANu9t6X+Yz6hWAvWdqHvDr"
-        "FRfE6i7sL9+Z/aajDuQWYIWfdvx7Z6/QdQr4PA+Qzd8XY6+qLfzFg2nVir3TW29Mb70xNf5PdWNRkYMSJVg4V/tk"
-        "kdbIH6tLzaXmUvbO/SCZeaa51FxqGuM+wGT0Q2rvkXo5mKTelspnR4obHLyywX96YjOA2FhLsNW4gf3ruHM1M5FR"
-        "OnIKx2sJdhPgnnn7VP+KPqPLv9Bfy/z6WcdrrGz9rruw4kiZjEcaVoEtk7F3A6Xpm9l/N6KQ+NVXJa/oyyms6vO9"
-        "n8c3GeXB5deRgFvcBmIqhNhFe8EILkj42684IC0DicLlCR2kIZLkLdyL+Y7YNQIxk/0Ne70bHKjm8WgwGg0UTTuk"
-        "mwErzHUjuW7b3xPlDxnRAmKEMsHDmTSUICoVOBn9fvUnaFVk+NOmgEz6I+Hx6i5m3+zENkC8EfonbLqv9/h8jd5x"
-        "HipA2VoHaMml+dM9kA+/qJVDxiZY8LHxDD6MEpnqT0rINXhIvKDYCJHX29bik2yJ4oBPKiClYlfFcwim000gT2Qs"
-        "l/6TtElsRnb5kW2CWxOA5iLlIA+SFC7Q24MIZgATdZFxh4YQ8XPbz+KIKG14wQC2B5Wii5C4l3COfbzNOnAuvaKk"
-        "CsSaDpfTSAKTj0wep9Al+0xycwOuCQq9SGCUAcN7RrUfQfQkBVPI9YOIDzc7w9kPB1yn5cnx896sfqTjPxvOSbkz"
-        "GGaQWf/07RObt7vT2pIdwIsSwgFAARoudwJRraO8Q6ugB7tFrFx/yxxewGEhRoJ5fApGeb891OcV6y4QB9csJI1B"
-        "2ApJ4wdGkd5UebBcFyTzopTVxFsAsKbxWMMZkOQ+jQwWp5Z3ce9KLWFfGeKDAASKCBANc6ENMEjjfgC2mNsOyLbZ"
-        "mlQzjwBwRWfVvzcZ0jQOoXhJLc0i5HEAkdk5AxVdji3gMaQErYG0LGKFtX5tCCDlvUH20re2oiVzbG39AEhCQOpJ"
-        "gE4A/gftN4ZBti23RgAAAABJRU5ErkJggg=="
+        "iVBORw0KGgoAAAANSUhEUgAAADAAAABABAMAAACuDul1AAAAMFBMVEX///////3+///YyquwckOZXzaGTiuETiqE"
+        "TiiDTix6RydSLxwsGRAbCgn+1ScAAABanGASAAAAEHRSTlP///////////////////8A4CNdGQAAA7xJREFUeNpd"
+        "lM9rVFcUxz/3vpsfjdPOk5SCxch1mBZSMvI0oS5q4qvaduNibKF0VUKhi/5AUvwH2mV3MQQLgUpq19qpFCxo9ZnG"
+        "QqHGlxprURwvGigFCS9xag3z3r1dvJmp49md++X7Pefcw/kKB9QfFTSdWBmQGoQD+yoDC2ANlDqZBOQ8jwz21tzc"
+        "XB3+gFPkAPi8X789D+J8vT6JD7kU9s2E/nEHoH6EF8+2GfI4PF7CAY9BzNCRAnhICETtNAeGfSjqs+BC2Ka7GMqZ"
+        "Ioj+boaczltB+vPMPAEgxDQA7u3+/icZ4PfObBXS/9Caz7uB4LOBSefe7R3srgGwpWfSbW7pNKxazzea7x15XVxm"
+        "dTtdwHATeXfdraZl/bLuYsCXIcDA/FM1DrY31fkTl8fKoTtDy3eGlm+fv5s/tBnD0KABzYUWVbgW8mdvo9AoNAbU"
+        "04A1Y4VGoVG4190uSH75xqkPOgMLB9TpDqlzhv04o1o7dm33pYNLY21AAgyha97i+sr6wkZssETtAQcxVK8eWKva"
+        "iUSnC4Qt4OZVFfRlu87YaEetiQqxJgc8KX7/qOZpDqwfeckS2ZaU/XqHtdO4APvwkrkXhTI82apxvwLekoEUkjA2"
+        "hCDhdpwpcCIXDhhJatYgsZ+iH4SjtorAisJ5VKUan8y/pHxhNZ36mUFwY4BnRnqR3PS8S6TBLDwLokaTeLuyRoLI"
+        "Mrie0liGok8PWxQ1pJ1KvYC94ywffg6VAJmA6kXFOz+MxPyK3htBCqSUAS05vXm1AqE547c2pIibEYpAU4NFbJJv"
+        "UsKIChHZuWlPbUKgtmbruANOXA+ifUpKqRlPA49k59oeEPeVFxCuUpJ4RONx5pnTLAMJSzRjDRIJ/zBaQbAGJLZC"
+        "T1CrIbK39izhSZv1TCSACiFdCZCSqsU7MVuRR9elRPqRLJUDLiCpxWFmqvREzu3HPpggNHF0CAksMp3wSewPfofY"
+        "b6MkGglBMhbsh3Nc3O0qxaR4ZfW1eJ+CyPtiW3SNr5rf/vX3VjX6b8BOOegncFCCmQICIIHLG0CzdVHB7ChkCH+j"
+        "tMslF5r00EyRkByO4TpH/UQv+JSvkMU3FIo+4w+B6zse+LjkeW3wAkCy6a08o7GVfBtrhJT4CSTDJ1KD5Lcnr/iN"
+        "kpYwuQn2WMtrsIB84ZGRADP05a5UTHZIkKU2VbOJB7BbbOT5/86QZWj43vkdK0SeAvDUhOmlmDRTBbyCVDmRDIsP"
+        "gTblXKdz10EkfLRaLNPlDNYAUtcBSgD8Bysefd/mgA8zAAAAAElFTkSuQmCC"
     ),
 }
 
@@ -92,28 +101,50 @@ def _data_prefix() -> str:
     return _prefix
 
 
-def png_bytes(kind: str, flash: bool = False) -> bytes:
-    key = (kind, flash)
-    if key not in _cache:
-        data = base64.b64decode(_ART[kind])
-        _cache[key] = _lighten_palette(data) if flash else data
-    return _cache[key]
-
-
-def _lighten_palette(data: bytes, amount: float = 0.65) -> bytes:
-    """Same PNG with every palette colour blended toward white (PLTE chunk + fresh CRC)."""
+def _map_palette(data: bytes, fn) -> bytes:
+    """Same PNG with fn(r, g, b) applied to every palette colour (PLTE chunk + fresh CRC)."""
     out, pos = [data[:8]], 8
     while pos < len(data):
         (length,) = struct.unpack(">I", data[pos:pos + 4])
         ctype = data[pos + 4:pos + 8]
         chunk = data[pos:pos + 12 + length]
         if ctype == b"PLTE":
-            body = bytes(int(c * (1 - amount) + 255 * amount) for c in data[pos + 8:pos + 8 + length])
-            crc = zlib.crc32(ctype + body) & 0xFFFFFFFF
-            chunk = struct.pack(">I", length) + ctype + body + struct.pack(">I", crc)
+            body = data[pos + 8:pos + 8 + length]
+            new = bytearray()
+            for i in range(0, len(body), 3):
+                new += bytes(fn(tuple(body[i:i + 3])))
+            crc = zlib.crc32(ctype + bytes(new)) & 0xFFFFFFFF
+            chunk = struct.pack(">I", length) + ctype + bytes(new) + struct.pack(">I", crc)
         out.append(chunk)
         pos += 12 + length
     return b"".join(out)
+
+
+def _recolor(rgb, shift: float, vmul: float):
+    """Rotate body colours only. Outlines (dark), teeth (grey/white), horns and eyes (yellow/beige) stay."""
+    r, g, b = (c / 255 for c in rgb)
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    hue = h * 360
+    if v < 0.16 or s < 0.22 or 28 <= hue <= 75:
+        return rgb
+    r, g, b = colorsys.hsv_to_rgb(((hue + shift) % 360) / 360, s, min(1.0, v * vmul))
+    return (int(round(r * 255)), int(round(g * 255)), int(round(b * 255)))
+
+
+def _lighten(rgb, amount: float = 0.65):
+    return tuple(int(c * (1 - amount) + 255 * amount) for c in rgb)
+
+
+def png_bytes(kind: str, flash: bool = False) -> bytes:
+    key = (kind, flash)
+    if key not in _cache:
+        if kind in _ART:
+            data = base64.b64decode(_ART[kind])
+        else:
+            shift, vmul = VARIANTS[kind]
+            data = _map_palette(base64.b64decode(_ART["red"]), lambda rgb: _recolor(rgb, shift, vmul))
+        _cache[key] = _map_palette(data, _lighten) if flash else data
+    return _cache[key]
 
 
 def raw(kind: str, flash: bool = False) -> str:
