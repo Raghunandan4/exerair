@@ -85,6 +85,50 @@ CREATE TABLE IF NOT EXISTS game_scores (
 
 GAME_IDX_V6 = "CREATE INDEX IF NOT EXISTS idx_game_scores_user ON game_scores (user_id, mode, tier, score)"
 
+CLINIC_V7 = """
+CREATE TABLE IF NOT EXISTS clinicians (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    clinic_name TEXT NOT NULL
+)
+"""
+CLINIC_REQ_V7 = """
+CREATE TABLE IF NOT EXISTS clinic_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clinician_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (scope IN ('live', 'weekly', 'monthly', 'yearly', 'all')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied', 'revoked')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_at TEXT
+)
+"""
+CLINIC_REQ_IDX_V7 = "CREATE INDEX IF NOT EXISTS idx_clinic_requests ON clinic_requests (patient_id, status, clinician_id)"
+CLINIC_LOG_V7 = """
+CREATE TABLE IF NOT EXISTS clinic_access_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clinician_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    what TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+LIVE_STATE_V7 = """
+CREATE TABLE IF NOT EXISTS live_state (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    updated REAL NOT NULL,
+    payload TEXT NOT NULL
+)
+"""
+LIVE_EVENTS_V7 = """
+CREATE TABLE IF NOT EXISTS live_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ts REAL NOT NULL,
+    text TEXT NOT NULL
+)
+"""
+LIVE_EVENTS_IDX_V7 = "CREATE INDEX IF NOT EXISTS idx_live_events_user ON live_events (user_id, id)"
+
 # version -> statements. Never edit an old entry; add a new version instead.
 MIGRATIONS = {
     1: [USERS_V1],
@@ -93,6 +137,7 @@ MIGRATIONS = {
     4: ["ALTER TABLE user_profiles ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'"],
     5: [CONSULT_V5, CONSULT_IDX_V5],
     6: [GAME_V6, GAME_IDX_V6],
+    7: [CLINIC_V7, CLINIC_REQ_V7, CLINIC_REQ_IDX_V7, CLINIC_LOG_V7, LIVE_STATE_V7, LIVE_EVENTS_V7, LIVE_EVENTS_IDX_V7],
 }
 
 

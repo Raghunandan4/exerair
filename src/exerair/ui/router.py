@@ -55,6 +55,11 @@ class Navigator:
 
     # ---- plumbing ----
     def _show(self, view: ft.Control) -> None:
+        self._show_raw(view)
+        from exerair.ui.clinic_hooks import get_hooks
+        get_hooks(self).after_navigate(getattr(self, "_landscape", False))
+
+    def _show_raw(self, view: ft.Control) -> None:
         self.page.controls.clear()
         self.page.add(view)
 
@@ -77,9 +82,17 @@ class Navigator:
         self._go(lambda: login_view(self))
 
     def signup(self, e=None):
+        from exerair.ui.screens.clinic.signup import account_type_view
+        self._go(lambda: account_type_view(self))
+
+    def patient_signup(self, e=None):
         self._go(lambda: signup_view(self))
 
     def home(self, e=None):
+        from exerair.services import clinic as _clinic_svc
+        if self.state.user and _clinic_svc.is_clinician(self.state.user.id):
+            self.clinic_home()
+            return
         if self.state.user:
             self.state.theme_mode = get_profile(self.state.user.id).theme_mode
             self.apply_theme()
@@ -129,6 +142,26 @@ class Navigator:
 
     def assistant(self, question: str | None = None):
         self._go(lambda: assistant_view(self, question))
+
+    def clinician_signup(self, e=None):
+        from exerair.ui.screens.clinic.signup import clinician_signup_view
+        self._go(lambda: clinician_signup_view(self))
+
+    def clinic_home(self, e=None, note=""):
+        from exerair.ui.screens.clinic.dashboard import clinic_home_view
+        self._go(lambda: clinic_home_view(self, note))
+
+    def clinic_live(self, patient):
+        from exerair.ui.screens.clinic.live import clinic_live_view
+        self._go(lambda: clinic_live_view(self, patient))
+
+    def clinic_consult(self, patient, selected=None, note=""):
+        from exerair.ui.screens.clinic.consult import clinic_consult_view
+        self._go(lambda: clinic_consult_view(self, patient, selected, note))
+
+    def clinic_access(self, e=None):
+        from exerair.ui.screens.clinic_access import clinic_access_view
+        self._go(lambda: clinic_access_view(self))
 
     def logout(self, e=None):
         self.state.user = None
