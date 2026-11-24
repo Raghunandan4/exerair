@@ -1,16 +1,20 @@
 """Breath Blaster rules (no UI, no Flet). Same logic can run on the phone and on the ESP32-S3.
 
-Level track: the screen shows three monsters (previous | current | next).
-Hit            -> the row rotates right: the next level comes in front of the gun.
-Miss, relax, miss again -> the row rotates left: you replay the previous level.
-Failing on level 1 (nothing behind you) gets you eaten.
+The run is one ladder of targets (cmH2O), shown as a row of monsters: previous | current | next.
+Level 1 = tier T1 (5 15 35 55 75), Level 2 = tier T2 (90 120 150 175 190).
+Starting on T1 continues into T2 after a prompt; starting on T2 stays on T2.
 
-Manual level tiers (cmH2O targets, one per rep, repeating for every monster):
-    T1: 5 15 35 55 75
-    T2: 90 120 150 175 190
+Every target: 2 tries, then RELAX (LEFT) for one bonus try.
+Hit                  -> the row rotates right to the next target.
+Fail everything      -> the row rotates left ONE target (consistency check): hit that one again,
+                        then you get ONE last try at the target you missed.
+Miss the last try (or fail the check, or fail the very first target) -> the monster eats you.
+
+The result is an estimated max: halfway between the best target you hit below the failed one and
+the failed one (hit 75, missed 90 -> ~82.5 cmH2O).
 
 Simulation controls: UP = reached the target (fire), RIGHT = could not reach,
-LEFT = relaxed breath done (bonus try).
+LEFT = relaxed breath done (bonus try). At the level prompt: UP = shift to Level 2, RIGHT = finish here.
 """
 
 TIERS = {
@@ -18,30 +22,29 @@ TIERS = {
     "T2": (90, 120, 150, 175, 190),
 }
 TRIES = 2                  # tries per target
+FINAL_TRIES = 1            # the single try after a consistency check
 ATTEMPT_SECONDS = 8.0      # time allowed per try
-REPS_PER_MONSTER = 5       # levels per monster colour
-MONSTERS_PER_RUN = 3
-KILL_BONUS = 50            # paid once per monster, even if you step back and clear it again
 MISS_DAMAGE = 20
 HIT_HEAL = 10
 AMMO_SLOTS = TRIES + 1     # two normal tries plus one relax bonus
-EATEN_AT_START = True      # failing the bonus try on level 1 ends the run
 
 
 class Game:
-    def __init__(self, tier: str = "T1", monsters: int = MONSTERS_PER_RUN, attempt_seconds: float = ATTEMPT_SECONDS):
+    def __init__(self, tier: str = "T1", attempt_seconds: float = ATTEMPT_SECONDS):
         if tier not in TIERS:
             raise ValueError(f"unknown tier {tier!r}")
-        self.tier = tier
-        self.targets = TIERS[tier]
-        self.monsters = monsters
+        names = ["T1", "T2"] if tier == "T1" else ["T2"]
+        self.start_tier = tier
+        self.ladder = [t for n in names for t in TIERS[n]]
+        self.tier_of = [n for n in names for _ in TIERS[n]]
+        self.total = len(self.ladder)
         self.attempt_seconds = attempt_seconds
-        self.total_levels = REPS_PER_MONSTER * monsters
-        self.level = 0             # 0-based position on the track
-        self.furthest = 0          # highest level reached so far
-        self.ammo = TRIES          # tries left for the current target
-        self.bonus = False         # True while playing the relax-granted final try
-        self.phase = "aim"         # "aim" | "relax" | "eaten" | "won"
+        self.idx = 0                 # position on the ladder
+        self.mode = "normal"         # "normal" | "check" (replaying the previous target) | "final" (one last try)
+        self._return_to = None       # ladder position to come back to after a consistency check
+        self.ammo = TRIES
+        self.bonus = False           # True while playing the relax-granted try
+        self.phase = "aim"           # "aim" | "relax" | "prompt" | "eaten" | "won"
         self.time_left = attempt_seconds
         self.score = 0
         self.hits = 0
@@ -49,7 +52,8 @@ class Game:
         self.best = 0
         self.health = 100
         self.elapsed = 0.0
-        self._paid = set()         # milestone levels whose kill bonus was already paid
+        self.hit_set = set()         # ladder positions hit at least once
+        self.failed_at = None        # target (cmH2O) where the run ended in a failure
 
     # ---- read-only helpers ----
     @property
@@ -57,63 +61,85 @@ class Game:
         return self.phase in ("eaten", "won")
 
     @property
-    def rep(self) -> int:
-        return self.level % REPS_PER_MONSTER
+    def target(self) -> int:
+        return self.ladder[min(self.idx, self.total - 1)]
+
+    @property
+    def tier_name(self) -> str:
+        return self.tier_of[min(self.idx, self.total - 1)]
+
+    @property
+    def level_no(self) -> int:
+        return 1 if self.tier_name == "T1" else 2
+
+    @property
+    def level_pos(self) -> int:
+        """1-based position inside the current level (tier)."""
+        i = min(self.idx, self.total - 1)
+        return sum(1 for k in range(i) if self.tier_of[k] == self.tier_of[i]) + 1
+
+    @property
+    def level_size(self) -> int:
+        return self.tier_of.count(self.tier_name)
 
     @property
     def kills(self) -> int:
-        """Monsters fully cleared (best progress, so stepping back does not erase them)."""
-        return min(self.furthest // REPS_PER_MONSTER, self.monsters)
+        return len(self.hit_set)
 
     @property
-    def target(self) -> int:
-        return self.targets[self.rep]
-
-    @property
-    def monster_number(self) -> int:
-        return min(self.level // REPS_PER_MONSTER + 1, self.monsters)
+    def estimate(self):
+        """Halfway between the best target hit below the failed one and the failed one."""
+        if self.failed_at is None:
+            return None
+        below = [self.ladder[i] for i in self.hit_set if self.ladder[i] < self.failed_at]
+        return ((max(below) if below else 0) + self.failed_at) / 2
 
     def slots(self):
-        """(left, center, right) level indices of the three visible monsters; None = empty."""
-        left = self.level - 1 if self.level > 0 else None
-        right = self.level + 1 if self.level + 1 < self.total_levels else None
-        return left, min(self.level, self.total_levels - 1), right
+        """(left, center, right) ladder positions of the three visible monsters; None = empty."""
+        left = self.idx - 1 if self.idx > 0 else None
+        right = self.idx + 1 if self.idx + 1 < self.total else None
+        return left, min(self.idx, self.total - 1), right
 
     # ---- inputs: each returns an event name ----
     def fire(self) -> str:
-        """UP: the user reached the target. The row rotates right."""
+        """UP: the user reached the target."""
         if self.phase != "aim":
             return "ignored"
         self.hits += 1
         self.best = max(self.best, self.target)
+        self.hit_set.add(self.idx)
         self.score += self.target + int(self.time_left)
         self.health = min(100, self.health + HIT_HEAL)
-        self.level += 1
-        self.furthest = max(self.furthest, self.level)
-        self.ammo, self.bonus = TRIES, False
         self.time_left = self.attempt_seconds
-        milestone = self.level % REPS_PER_MONSTER == 0
-        if milestone and self.level not in self._paid:
-            self._paid.add(self.level)
-            self.score += KILL_BONUS
-        if self.level >= self.total_levels:
+        if self.mode == "check":                      # consistent: back to the target that was missed
+            self.idx = self._return_to
+            self._return_to = None
+            self.mode, self.ammo, self.bonus = "final", FINAL_TRIES, False
+            return "recheck"
+        self.mode, self.ammo, self.bonus = "normal", TRIES, False
+        if self.idx + 1 >= self.total:
             self.phase = "won"
             return "win"
-        return "kill" if milestone else "hit"
+        self.idx += 1
+        if self.tier_of[self.idx] != self.tier_of[self.idx - 1]:
+            self.phase = "prompt"
+            return "prompt"
+        return "hit"
 
     def miss(self) -> str:
         """RIGHT (or the timer running out): the user could not reach the target."""
         if self.phase != "aim":
             return "ignored"
         self.ammo -= 1
-        if self.bonus:                                   # the relax-granted try failed too
-            if self.level == 0 and EATEN_AT_START:
-                self.phase = "eaten"
-                self.health = 0
-                return "eaten"
-            if self.level > 0:
-                self.level -= 1                          # the row rotates left: replay the previous level
-                self.steps_back += 1
+        if self.mode == "final":                      # one shot only
+            return self._eaten()
+        if self.bonus:                                # the relax-granted try failed too
+            if self.mode == "check" or self.idx == 0:
+                return self._eaten()
+            self._return_to = self.idx
+            self.idx -= 1                             # the row rotates left: replay the previous target
+            self.mode = "check"
+            self.steps_back += 1
             self.ammo, self.bonus = TRIES, False
             self.time_left = self.attempt_seconds
             self.health = max(20, self.health - MISS_DAMAGE)
@@ -125,6 +151,12 @@ class Game:
         self.phase = "relax"
         return "need_relax"
 
+    def _eaten(self) -> str:
+        self.failed_at = self.target
+        self.phase = "eaten"
+        self.health = 0
+        return "eaten"
+
     def relax(self) -> str:
         """LEFT: a relaxed breath earns one bonus try."""
         if self.phase != "relax":
@@ -134,6 +166,21 @@ class Game:
         self.bonus = True
         self.time_left = self.attempt_seconds
         return "bonus"
+
+    def shift(self) -> str:
+        """At the level prompt: carry on to the next level."""
+        if self.phase != "prompt":
+            return "ignored"
+        self.phase = "aim"
+        self.time_left = self.attempt_seconds
+        return "shifted"
+
+    def stop_here(self) -> str:
+        """At the level prompt: finish the session now."""
+        if self.phase != "prompt":
+            return "ignored"
+        self.phase = "won"
+        return "finish"
 
     def tick(self, dt: float, paused: bool = False):
         """Advance the clock. Returns an event when the timer runs out, else None."""
@@ -149,7 +196,7 @@ class Game:
 
     def summary(self) -> dict:
         return {
-            "tier": self.tier,
+            "tier": self.start_tier,
             "score": self.score,
             "hits": self.hits,
             "kills": self.kills,
@@ -157,4 +204,7 @@ class Game:
             "won": self.phase == "won",
             "seconds": int(self.elapsed),
             "steps_back": self.steps_back,
+            "failed_at": self.failed_at,
+            "estimate": self.estimate,
+            "cleared_all": len(self.hit_set) >= self.total,
         }

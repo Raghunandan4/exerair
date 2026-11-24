@@ -2,7 +2,6 @@ import asyncio
 
 import flet as ft
 
-from exerair.core.game import MONSTERS_PER_RUN
 from exerair.services.game import top_scores
 
 BG = ["#0D0204", "#2A0508"]
@@ -45,7 +44,15 @@ def results_view(nav, mode: str, summary: dict, result: dict) -> ft.Control:
     top = top_scores(user.id, mode, summary["tier"], CARDS)
     alive = {"v": True}
 
-    title = mono("YOU WIN!" if won else "YOU WERE EATEN", 26, "#7CFFB2" if won else "#FF8A80")
+    if not won:
+        headline = "YOU WERE EATEN"
+    elif summary.get("cleared_all"):
+        headline = "YOU WIN!"
+    else:
+        headline = "TRAINING COMPLETE"
+    title = mono(headline, 26, "#7CFFB2" if won else "#FF8A80")
+    est = summary.get("estimate")
+    est_text = f"~{est:g} cmH2O" if est is not None else f">= {summary['best']} cmH2O"
     badge = ft.Container(
         visible=result["rank"] == 1,
         height=BADGE_H,
@@ -66,8 +73,8 @@ def results_view(nav, mode: str, summary: dict, result: dict) -> ft.Control:
             [
                 kv("SCORE", str(summary["score"])),
                 kv("HITS", str(summary["hits"])),
-                kv("MONSTERS", f"{summary['kills']}/{MONSTERS_PER_RUN}"),
-                kv("BEST", f"{summary['best']} cmH2O"),
+                kv("BEST HIT", f"{summary['best']} cmH2O"),
+                kv("EST. MAX", est_text),
                 kv("TIME", f"{summary['seconds']}s"),
             ],
             spacing=3,
