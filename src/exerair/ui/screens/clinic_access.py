@@ -1,8 +1,8 @@
 import flet as ft
 
 from exerair.services import clinic
+from exerair.ui.screens.clinic.look import Look
 
-MAROON = "#8C1D40"
 WHAT = {
     "live": "Watch your training live",
     "weekly": "Results: last 7 days",
@@ -12,27 +12,9 @@ WHAT = {
 }
 
 
-def button(label, on_click, primary=False):
-    return ft.Container(
-        padding=ft.Padding.symmetric(vertical=8, horizontal=14),
-        bgcolor=MAROON if primary else ft.Colors.with_opacity(0.10, ft.Colors.ON_SURFACE),
-        border_radius=ft.BorderRadius.all(8),
-        on_click=on_click,
-        content=ft.Text(label, weight=ft.FontWeight.BOLD, color="#FFFFFF" if primary else None),
-    )
-
-
-def box(content):
-    return ft.Container(
-        content=content,
-        padding=14,
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.25, ft.Colors.ON_SURFACE)),
-        border_radius=ft.BorderRadius.all(10),
-    )
-
-
 def clinic_access_view(nav) -> ft.Control:
-    """Patient side: answer clinic requests, take access back, and see who looked at what."""
+    """Patient side: answer clinic requests, take access back, see who looked at what."""
+    L = Look(nav)
     user = nav.state.user
     pending = clinic.pending_for_patient(user.id)
     grants = clinic.grants_of_patient(user.id)
@@ -51,57 +33,36 @@ def clinic_access_view(nav) -> ft.Control:
         return handler
 
     pending_cards = [
-        box(
-            ft.Column(
-                [
-                    ft.Text(r["clinic_name"], size=16, weight=ft.FontWeight.BOLD),
-                    ft.Text(f"{r['clinician_email']} wants: {WHAT[r['scope']]}"),
-                    ft.Row([button("Approve", decide(r["id"], True), True), button("Deny", decide(r["id"], False))], spacing=10),
-                ],
-                spacing=8,
-            )
-        )
+        L.card(ft.Column(
+            [
+                L.text(r["clinic_name"], 17, bold=True),
+                L.muted(f"{r['clinician_email']} wants: {WHAT[r['scope']]}", 13),
+                ft.Row([L.button("Deny", decide(r["id"], False), expand=True), L.button("Approve", decide(r["id"], True), primary=True, expand=True)], spacing=10),
+            ],
+            spacing=10,
+        ))
         for r in pending
-    ] or [ft.Text("No requests waiting.", opacity=0.7)]
+    ] or [L.card(L.muted("No requests waiting.", 13))]
 
     grant_cards = [
-        box(
-            ft.Row(
-                [
-                    ft.Column(
-                        [ft.Text(g["clinic_name"], weight=ft.FontWeight.BOLD), ft.Text(WHAT[g["scope"]], size=12, opacity=0.8)],
-                        spacing=2, expand=True,
-                    ),
-                    button("Take back", revoke(g["id"])),
-                ],
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            )
-        )
+        L.card(ft.Row(
+            [
+                ft.Column([L.text(g["clinic_name"], 16, bold=True), L.muted(WHAT[g["scope"]], 12)], spacing=2, expand=True),
+                L.button("Take back", revoke(g["id"])),
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ))
         for g in grants
-    ] or [ft.Text("No clinic can see your data right now.", opacity=0.7)]
+    ] or [L.card(L.muted("No clinic can see your data right now.", 13))]
 
-    log_rows = [
-        ft.Text(f"{l['at']}  -  {l['clinic_name']}: {l['what']}", size=12) for l in log
-    ] or [ft.Text("Nobody has looked at your data yet.", opacity=0.7)]
+    log_rows = [L.muted(f"{x['at']}  \u2022  {x['clinic_name']}: {x['what']}", 12) for x in log] or [L.muted("Nobody has looked at your data yet.", 13)]
 
-    return ft.Container(
-        expand=True,
-        padding=16,
-        content=ft.SafeArea(
-            expand=True,
-            content=ft.Column(
-                [
-                    ft.Row([ft.IconButton(icon=ft.Icons.ARROW_BACK, on_click=nav.home), ft.Text("Clinic access", size=22, weight=ft.FontWeight.BOLD)]),
-                    ft.Text("Requests waiting", size=14, weight=ft.FontWeight.BOLD),
-                    *pending_cards,
-                    ft.Text("Clinics with access", size=14, weight=ft.FontWeight.BOLD),
-                    *grant_cards,
-                    ft.Text("Who looked at what", size=14, weight=ft.FontWeight.BOLD),
-                    box(ft.Column(log_rows, spacing=4)),
-                ],
-                spacing=12,
-                scroll=ft.ScrollMode.AUTO,
-                expand=True,
-            ),
-        ),
-    )
+    return L.page([
+        L.header("Clinics", "Who can see your training", back=nav.home),
+        L.section("Requests waiting"),
+        *pending_cards,
+        L.section("Clinics with access"),
+        *grant_cards,
+        L.section("Who looked at what"),
+        L.card(ft.Column(log_rows, spacing=6)),
+    ])

@@ -233,8 +233,12 @@ def _patient_view(nav) -> ft.Control:
     if new_trophies:
         announce_trophies(nav, new_trophies)
 
+    from exerair.ui.components.clinic_banner import build_clinic_banner
+
+    clinic_banner = build_clinic_banner(nav, p, sz, border)
+
     body = ft.Column(
-        [header, progress_card, trophy_card, menu],
+        [header, clinic_banner, progress_card, trophy_card, menu],
         expand=True,
         scroll=ft.ScrollMode.AUTO,
         spacing=18,

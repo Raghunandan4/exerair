@@ -4,55 +4,69 @@ import flet as ft
 
 from exerair.services import clinic, live
 from exerair.ui.clinic_hooks import get_hooks
-from exerair.ui.screens.clinic.widgets import (
-    DIMC, GOLD, GREEN, RED, TEXT, alive, button, card, chip, shell, t,
-)
+from exerair.ui.components.avatar import avatar
+from exerair.ui.screens.clinic.look import BAD, GOOD, WARN, Look, alive, avatar_color
 
 STATUS = {
-    "approved": ("approved", GREEN),
-    "pending": ("waiting for patient", GOLD),
-    "denied": ("denied", RED),
-    "revoked": ("revoked", RED),
+    "approved": ("approved", GOOD),
+    "pending": ("waiting for patient", WARN),
+    "denied": ("denied", BAD),
+    "revoked": ("revoked", BAD),
 }
 
 
-def patient_card(nav, p):
+def patient_card(nav, L, p):
     scopes = p["scopes"]
     live_ok = scopes.get("live") == "approved"
     any_ok = any(v == "approved" for v in scopes.values())
     chips = []
+    if live_ok and live.is_live(p["id"]):
+        chips.append(L.chip("TRAINING NOW", GOOD))
     for s in clinic.SCOPES:
         if s in scopes:
             label, color = STATUS[scopes[s]]
-            chips.append(chip(f"{clinic.LABELS[s]}: {label}", color))
-    if live_ok and live.is_live(p["id"]):
-        chips.insert(0, chip("TRAINING NOW", GREEN))
-    return card(
-        ft.Row(
+            chips.append(L.chip(f"{clinic.LABELS[s]}: {label}", color))
+    return L.card(
+        ft.Column(
             [
-                ft.Column(
-                    [t(p["name"], 16, TEXT, True), t(p["email"], 12, DIMC), ft.Row(chips, spacing=6, wrap=True)],
-                    spacing=6, expand=True,
+                ft.Row(
+                    [
+                        avatar(p["name"], avatar_color(p["id"]), 44),
+                        ft.Column([L.text(p["name"], 17, bold=True), L.muted(p["email"])], spacing=2, expand=True),
+                    ],
+                    spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                button("Live training", lambda e, p=p: nav.clinic_live(p), primary=True, enabled=live_ok),
-                button("Consultation", lambda e, p=p: nav.clinic_consult(p), enabled=any_ok),
+                ft.Row(chips, spacing=6, run_spacing=6, wrap=True),
+                ft.Row(
+                    [
+                        L.button("Live training", lambda e, p=p: nav.clinic_live(p), primary=True, enabled=live_ok, expand=True),
+                        L.button("Consultation", lambda e, p=p: nav.clinic_consult(p), enabled=any_ok, expand=True),
+                    ],
+                    spacing=10,
+                ),
             ],
-            vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=10, wrap=True,
+            spacing=12,
         )
     )
 
 
 def clinic_home_view(nav, note=""):
+    L = Look(nav)
     user = nav.state.user
     clinic_name = (clinic.get_clinician(user.id) or {}).get("clinic_name", "Clinic")
-    email = ft.TextField(label="Patient email", width=320)
-    status = t(note, 12, GOLD)
-    rows = ft.Column(spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)
+    first = (user.name or "Doctor").split()[0]
+
+    email = ft.TextField(
+        label="Patient email", color=L.p.text, border_color=L.p.muted,
+        label_style=ft.TextStyle(color=L.p.muted), keyboard_type=ft.KeyboardType.EMAIL,
+    )
+    status = L.text(note, 13, L.p.mip_color, bold=True)
+    rows = ft.Column(spacing=12)
 
     def fill():
-        cards = [patient_card(nav, p) for p in clinic.patients_of(user.id)]
+        cards = [patient_card(nav, L, p) for p in clinic.patients_of(user.id)]
         if not cards:
-            cards = [t("No patients yet. Enter a patient's email above to request live access.", 13, DIMC)]
+            cards = [L.card(L.muted("No patients yet. Add one above with their ExerAir email.", 13))]
         rows.controls = cards
 
     def ask(e):
@@ -62,7 +76,7 @@ def clinic_home_view(nav, note=""):
             if r["status"] == "approved":
                 status.value = f"{who} already approved live access."
             elif r["created"]:
-                status.value = f"Request sent to {who}. They will see it in their ExerAir app."
+                status.value = f"Request sent to {who}. It shows up on their dashboard."
             else:
                 status.value = f"Still waiting for {who} to answer."
             email.value = ""
@@ -71,23 +85,16 @@ def clinic_home_view(nav, note=""):
         fill()
         nav.page.update()
 
-    header = ft.Row(
-        [
-            ft.Column([t(clinic_name, 22, GOLD, True), t(getattr(user, "email", ""), 12, DIMC)], spacing=2),
-            ft.Container(expand=True),
-            button("Sign out", nav.logout),
-        ],
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
-    add_row = card(
+    add_card = L.card(
         ft.Column(
             [
-                t("Add a patient", 15, TEXT, True),
-                t("The patient gets a request in their app and decides. You start with live training access.", 12, DIMC),
-                ft.Row([email, button("Request live access", ask, primary=True)], spacing=10, wrap=True),
+                L.text("Add a patient", 17, bold=True),
+                L.muted("They get a request on their dashboard and decide. You start with live training.", 13),
+                email,
+                L.button("Request live access", ask, primary=True),
                 status,
             ],
-            spacing=8,
+            spacing=12,
         )
     )
     fill()
@@ -104,4 +111,4 @@ def clinic_home_view(nav, note=""):
                 return
 
     get_hooks(nav).starter = refresh
-    return shell(ft.Column([header, add_row, t("Your patients", 15, TEXT, True), rows], spacing=14, expand=True))
+    return L.page([L.header(f"Hi, {first}", clinic_name), add_card, L.section("Your patients"), rows])
