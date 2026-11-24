@@ -190,3 +190,49 @@ def test_status_map_reports_newest_status_per_scope():
     clinic.request_access(doc.id, "pat@x.com", "live")
     clinic.request_access(doc.id, "pat@x.com", "weekly")
     assert clinic.status_map(doc.id, patient.id) == {"live": "pending", "weekly": "pending"}
+
+
+def test_cancel_removes_only_waiting_requests():
+    patient, doc = pair()
+    clinic.request_access(doc.id, "pat@x.com", "live")
+    assert clinic.cancel_request(doc.id, patient.id, "live") is True
+    assert clinic.cancel_request(doc.id, patient.id, "live") is False
+    assert clinic.pending_for_patient(patient.id) == []
+    assert clinic.patients_of(doc.id) == []
+
+
+def test_cancel_never_touches_an_approval():
+    patient, doc = pair()
+    r = clinic.request_access(doc.id, "pat@x.com", "live")
+    clinic.decide(r["id"], patient.id, True)
+    assert clinic.cancel_request(doc.id, patient.id, "live") is False
+    assert clinic.granted_scopes(doc.id, patient.id) == {"live"}
+
+
+def test_resend_gives_the_patient_a_fresh_request():
+    patient, doc = pair()
+    first = clinic.request_access(doc.id, "pat@x.com", "live")
+    new_id = clinic.resend_request(doc.id, patient.id, "live")
+    assert new_id is not None and new_id != first["id"]
+    pending = clinic.pending_for_patient(patient.id)
+    assert [r["id"] for r in pending] == [new_id]
+    clinic.decide(new_id, patient.id, True)
+    assert clinic.resend_request(doc.id, patient.id, "live") is None
+    assert clinic.resend_request(doc.id, patient.id, "weekly") is None
+
+
+def test_resend_after_a_denial_and_forget_patient():
+    patient, doc = pair()
+    r = clinic.request_access(doc.id, "pat@x.com", "live")
+    clinic.decide(r["id"], patient.id, False)
+    again = clinic.resend_request(doc.id, patient.id, "live")
+    assert again is not None and len(clinic.pending_for_patient(patient.id)) == 1
+    clinic.decide(again, patient.id, False)
+    w = clinic.request_access(doc.id, "pat@x.com", "weekly")
+    clinic.decide(w["id"], patient.id, True)
+    assert clinic.forget_patient(doc.id, patient.id) >= 1
+    assert clinic.granted_scopes(doc.id, patient.id) == {"weekly"}
+
+
+def test_db_location_names_the_file(tmp_path):
+    assert str(tmp_path) in clinic.db_location()

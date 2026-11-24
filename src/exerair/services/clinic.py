@@ -228,3 +228,62 @@ def access_log_for_patient(patient_id: int, limit: int = 20) -> list:
             (patient_id, limit),
         ).fetchall()
     return [{"what": r["what"], "at": r["at"], "clinic_name": r["clinic_name"]} for r in rows]
+
+
+# ---------------------------------------------------------------- cancel / resend / remove
+def cancel_request(clinician_id: int, patient_id: int, scope: str) -> bool:
+    """Clinic takes back a request the patient has not answered yet."""
+    ensure()
+    with db() as conn:
+        cur = conn.execute(
+            "DELETE FROM clinic_requests "
+            "WHERE clinician_id = ? AND patient_id = ? AND scope = ? AND status = 'pending'",
+            (clinician_id, patient_id, scope),
+        )
+        return cur.rowcount > 0
+
+
+def resend_request(clinician_id: int, patient_id: int, scope: str):
+    """Sends a fresh request (new id, so the patient is notified again). None if already approved or never asked."""
+    ensure()
+    with db() as conn:
+        row = conn.execute(
+            "SELECT status FROM clinic_requests WHERE clinician_id = ? AND patient_id = ? AND scope = ? "
+            "ORDER BY id DESC LIMIT 1",
+            (clinician_id, patient_id, scope),
+        ).fetchone()
+        if row is None or row["status"] == "approved":
+            return None
+        conn.execute(
+            "DELETE FROM clinic_requests "
+            "WHERE clinician_id = ? AND patient_id = ? AND scope = ? AND status = 'pending'",
+            (clinician_id, patient_id, scope),
+        )
+        cur = conn.execute(
+            "INSERT INTO clinic_requests (clinician_id, patient_id, scope) VALUES (?, ?, ?)",
+            (clinician_id, patient_id, scope),
+        )
+        return cur.lastrowid
+
+
+def forget_patient(clinician_id: int, patient_id: int) -> int:
+    """Clears everything for this patient that is not an active approval (waiting, denied, taken back)."""
+    ensure()
+    with db() as conn:
+        cur = conn.execute(
+            "DELETE FROM clinic_requests WHERE clinician_id = ? AND patient_id = ? "
+            "AND status IN ('pending', 'denied', 'revoked')",
+            (clinician_id, patient_id),
+        )
+        return cur.rowcount
+
+
+def db_location() -> str:
+    """Which database file this app is using (to spot two windows pointing at different files)."""
+    try:
+        ensure()
+        with db() as conn:
+            row = conn.execute("PRAGMA database_list").fetchone()
+        return row["file"] if row and row["file"] else "(in memory)"
+    except Exception as ex:
+        return f"unknown ({ex})"

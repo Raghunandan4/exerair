@@ -4,6 +4,15 @@ import traceback
 import flet as ft
 
 from exerair.services import clinic
+from exerair.ui.theme.profiles import profile_for
+
+ASK = {
+    "live": "watch your breathing training live while you do it",
+    "weekly": "see your training results for the last 7 days",
+    "monthly": "see your training results for the last 30 days",
+    "yearly": "see your training results for the last 365 days",
+    "all": "see all of your training results",
+}
 
 
 def get_hooks(nav):
@@ -17,8 +26,8 @@ class ClinicHooks:
 
     - token: changes on every navigation, so refresh loops know when their screen is gone
     - starter: a loop the screen that was just built wants started
-    - banner: the Clinics card on the dashboard, if that is what is showing
-    - poll: every 2 seconds, looks for new clinic requests for the signed-in patient
+    - banner: the Clinics bar on the dashboard, if that is what is showing
+    - poll: every 2 seconds, pops up a request for the signed-in patient
     """
 
     def __init__(self, nav):
@@ -28,8 +37,8 @@ class ClinicHooks:
         self.pending_banner = None
         self.banner = None
         self.task = None
+        self.dialog = None
         self.snoozed = set()
-        self.known = set()
         self.last_ids = None
         self.user_id = None
 
@@ -53,32 +62,86 @@ class ClinicHooks:
         while True:
             await asyncio.sleep(2)
             try:
-                await self._tick()
+                self._tick()
             except Exception:
                 traceback.print_exc()
 
-    async def _tick(self):
+    def _tick(self):
         nav = self.nav
         user = nav.state.user
         if not user or getattr(nav, "_landscape", False):
             return
         if user.id != self.user_id:                       # someone else signed in
-            self.user_id, self.known, self.snoozed, self.last_ids = user.id, set(), set(), None
+            self.user_id, self.snoozed, self.last_ids = user.id, set(), None
         if clinic.is_clinician(user.id):
             return
         pending = clinic.pending_for_patient(user.id)
         ids = {r["id"] for r in pending}
-        new = [r for r in pending if r["id"] not in self.known]
-        changed = ids != self.last_ids
+        if ids != self.last_ids and self.banner is not None:
+            self.banner.render()
+            self.banner.refresh_ui()
         self.last_ids = ids
-        if self.banner is not None:
-            if changed:
-                self.banner.render()
-                self.banner.refresh_ui()
-                if new:
-                    await self.banner.pop()
-            self.known |= ids
-        elif new:
-            self.known |= ids
-            who = new[0]["clinic_name"]
-            nav.page.show_dialog(ft.SnackBar(content=ft.Text(f"{who} wants to connect. Open Home to answer.")))
+        fresh = [r for r in pending if r["id"] not in self.snoozed]
+        if fresh and self.dialog is None:
+            self.show_request(fresh[0])
+
+    def show_request(self, req):
+        nav = self.nav
+        user = nav.state.user
+        p = profile_for(user.age_band, dark=nav.is_dark())
+        sz = lambda x: x * p.text_scale
+        white = "#FFFFFF"
+
+        def answer(approve):
+            def handler(e):
+                clinic.decide(req["id"], user.id, approve)
+                self._close()
+                nav.toast(f"{req['clinic_name']}: {'approved' if approve else 'denied'}")
+                if self.banner is not None:
+                    self.banner.render()
+                    self.banner.refresh_ui()
+            return handler
+
+        def later(e):
+            self.snoozed.add(req["id"])
+            self._close()
+
+        def pill(label, on_click, filled):
+            return ft.Container(
+                padding=ft.Padding.symmetric(vertical=10, horizontal=16),
+                bgcolor=p.mip_color if filled else ft.Colors.with_opacity(0.14, p.text),
+                border_radius=ft.BorderRadius.all(p.radius), on_click=on_click,
+                content=ft.Text(label, size=sz(14), weight=ft.FontWeight.W_700, color=white if filled else p.text),
+            )
+
+        title = ft.Row(
+            [
+                ft.Container(
+                    width=40, height=40, bgcolor=p.mip_color, border_radius=ft.BorderRadius.all(20),
+                    alignment=ft.Alignment.CENTER, content=ft.Icon(ft.Icons.MEDICAL_SERVICES, color=white, size=sz(22)),
+                ),
+                ft.Text("Clinic request", size=sz(20), weight=ft.FontWeight.W_800, color=p.text),
+            ],
+            spacing=12,
+        )
+        body = ft.Column(
+            [
+                ft.Text(req["clinic_name"], size=sz(18), weight=ft.FontWeight.W_700, color=p.text),
+                ft.Text(req["clinician_email"], size=sz(12), color=p.muted),
+                ft.Text(f"They would like to {ASK[req['scope']]}. You can take this back any time from Clinics.", size=sz(14), color=p.text),
+            ],
+            spacing=6, tight=True,
+        )
+        self.dialog = ft.AlertDialog(
+            modal=True, bgcolor=p.card_bg, title=title, content=body,
+            actions=[pill("Not now", later, False), pill("Deny", answer(False), False), pill("Approve", answer(True), True)],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        nav.page.show_dialog(self.dialog)
+
+    def _close(self):
+        self.dialog = None
+        try:
+            self.nav.page.pop_dialog()
+        except Exception:
+            traceback.print_exc()
