@@ -2,6 +2,7 @@ import asyncio
 
 import flet as ft
 
+from exerair.core import monsters as mons
 from exerair.core import sprites as sp
 from exerair.core.game import AMMO_SLOTS, REPS_PER_MONSTER, Game
 from exerair.services.game import save_run
@@ -17,9 +18,15 @@ BG = ["#0D0204", "#2A0508"]
 MODE = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
 KEYMAP = {"arrowup": "up", "arrowright": "right", "arrowleft": "left", "w": "up", "d": "right", "a": "left"}
 
-FRONT_X = -0.85
-FRONT = {"offset": ft.Offset(FRONT_X, 0.0), "scale": 1.0}
-BACK = {"offset": ft.Offset(0.95, -0.2), "scale": 0.62}
+# ---- level track: five slots, only the middle three are visible ----
+# rel: -2 off-screen left | -1 previous level | 0 in front of the gun | +1 next level | +2 off-screen right
+SPRITE_SCALE = 2.5
+MON_W, MON_H = int(mons.W * SPRITE_SCALE), int(mons.H * SPRITE_SCALE)     # 120 x 160
+POS_X = {-2: -1.7, -1: -0.62, 0: 0.0, 1: 0.62, 2: 1.7}
+POS_Y = {-2: -0.1, -1: -0.1, 0: 0.05, 1: -0.1, 2: -0.1}
+SCALE = {-2: 0.5, -1: 0.62, 0: 1.0, 1: 0.62, 2: 0.5}
+OPACITY = {-2: 0.0, -1: 0.9, 0: 1.0, 1: 0.9, 2: 0.0}
+ROTATE_MS = 450
 
 # ---- layout budget (logical px). Designed for a normal iPhone in landscape ----
 MIN_SCREEN_H = 320
@@ -31,7 +38,7 @@ PANEL_PAD = 8
 PANEL_SPACING = 4
 GAUGE_H = 84
 GAUGE_INNER = GAUGE_H - 4
-# title, gauge, value row, target line, time line, divider, rep
+# title, gauge, value row, target line, time line, divider, level
 PANEL_ROWS = (14, GAUGE_H, 22, 14, 12, 2, 18)
 
 
@@ -103,25 +110,78 @@ def game_view(nav, mode: str) -> ft.Control:
         fill_overlay(torch_r, ft.Alignment(0.93, -0.25)),
     ]
 
-    def make_slot(kind: str, pose: dict, hidden: bool = False) -> dict:
-        img = sprite_image(kind)
-        box = ft.Container(
-            content=img,
-            offset=pose["offset"],
-            scale=pose["scale"],
-            opacity=0 if hidden else 1,
-            animate_offset=ft.Animation(120, ft.AnimationCurve.EASE_OUT),
-            animate_scale=ft.Animation(200, ft.AnimationCurve.EASE_OUT),
-            animate_opacity=ft.Animation(300, ft.AnimationCurve.LINEAR),
-        )
-        return {"kind": kind, "img": img, "box": box, "overlay": fill_overlay(box, ft.Alignment(0, 0.2))}
+    # ---- the level track: previous | current | next ----
+    track = {}                                   # level index -> slot dict
 
-    slots = {"front": make_slot("demon", FRONT), "back": make_slot("imp", BACK) if game.monsters > 1 else None}
+    def monster_kind(level: int) -> str:
+        return mons.KINDS[(level // REPS_PER_MONSTER) % len(mons.KINDS)]
+
+    def make_slot(level: int, rel: int) -> dict:
+        kind = monster_kind(level)
+        img = ft.Image(
+            src=mons.src(kind),
+            width=MON_W,
+            height=MON_H,
+            fit=ft.BoxFit.CONTAIN,
+            filter_quality=ft.FilterQuality.NONE,
+            gapless_playback=True,
+        )
+        tag = mono(f"LV{level + 1} - {game.targets[level % REPS_PER_MONSTER]}", 9, GOLD)
+        box = ft.Container(
+            content=ft.Column([img, tag], spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+            scale=SCALE[rel],
+            opacity=OPACITY[rel],
+            offset=ft.Offset(0, 0),
+            animate_scale=ft.Animation(ROTATE_MS, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=ft.Animation(ROTATE_MS, ft.AnimationCurve.LINEAR),
+            animate_offset=ft.Animation(120, ft.AnimationCurve.EASE_OUT),
+        )
+        overlay = ft.Container(
+            left=0, right=0, top=0, bottom=0,
+            alignment=ft.Alignment(POS_X[rel], POS_Y[rel]),
+            animate=ft.Animation(ROTATE_MS, ft.AnimationCurve.EASE_IN_OUT),
+            content=box,
+        )
+        return {"level": level, "kind": kind, "img": img, "box": box, "overlay": overlay}
+
+    for rel in (-1, 0, 1):
+        lvl = game.level + rel
+        if 0 <= lvl < game.total_levels:
+            track[lvl] = make_slot(lvl, rel)
 
     def layer_controls():
-        return [s["overlay"] for s in (slots["back"], slots["front"]) if s]
+        return [s["overlay"] for s in track.values()]
 
     layer = ft.Stack(layer_controls(), left=0, right=0, top=0, bottom=0)
+
+    def place(slot: dict, rel: int):
+        """Moves a monster to its slot relative to the current level (animated)."""
+        rel = max(-2, min(2, rel))
+        slot["overlay"].alignment = ft.Alignment(POS_X[rel], POS_Y[rel])
+        slot["box"].animate_scale = ft.Animation(ROTATE_MS, ft.AnimationCurve.EASE_IN_OUT)
+        slot["box"].scale = SCALE[rel]
+        slot["box"].opacity = OPACITY[rel]
+        slot["overlay"].update()
+
+    async def rotate():
+        """Row rotation after game.level changed: right after a hit, left after a step back."""
+        lo, hi = game.level - 1, game.level + 1
+        added = False
+        for lvl, start in ((lo, -2), (hi, 2)):
+            if 0 <= lvl < game.total_levels and lvl not in track:
+                track[lvl] = make_slot(lvl, start)
+                added = True
+        if added:
+            layer.controls = layer_controls()
+            layer.update()
+            await asyncio.sleep(0.05)
+        for lvl, slot in list(track.items()):
+            place(slot, lvl - game.level)
+        await asyncio.sleep(ROTATE_MS / 1000 + 0.1)
+        for lvl in [l for l in track if abs(l - game.level) > 1]:
+            del track[lvl]
+        layer.controls = layer_controls()
+        layer.update()
 
     gun_box = ft.Container(
         content=sprite_image("gun"),
@@ -264,7 +324,7 @@ def game_view(nav, mode: str) -> ft.Control:
     )
     target_txt = mono(f"Target {game.target} cmH2O", 10, BRIGHT, text_align=ft.TextAlign.CENTER)
     time_txt = mono(f"Time {game.time_left:.1f}s", 9, GOLD, text_align=ft.TextAlign.CENTER)
-    rep_txt = mono(f"Rep 0/{REPS_PER_MONSTER}", 14)
+    level_txt = mono(f"Level 1/{game.total_levels}", 14)
     gauge_col = ft.Column(
         [
             ft.Row([gauge], alignment=ft.MainAxisAlignment.CENTER),
@@ -290,7 +350,7 @@ def game_view(nav, mode: str) -> ft.Control:
                 target_txt,
                 time_txt,
                 ft.Container(height=2, bgcolor=EDGE),
-                ft.Row([rep_txt], alignment=ft.MainAxisAlignment.CENTER),
+                ft.Row([level_txt], alignment=ft.MainAxisAlignment.CENTER),
             ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=PANEL_SPACING,
@@ -358,11 +418,11 @@ def game_view(nav, mode: str) -> ft.Control:
         info_txt.value = f"MONSTER {game.monster_number}/{game.monsters}   SCORE {game.score}"
         target_txt.value = f"Target {game.target} cmH2O"
         target_line.bottom = GAUGE_INNER * game.target / scale_max
-        rep_txt.value = f"Rep {game.rep}/{REPS_PER_MONSTER}"
+        level_txt.value = f"Level {min(game.level + 1, game.total_levels)}/{game.total_levels}"
 
     def refresh_hud():
         paint_hud()
-        for c in (ammo_panel, health_panel, info_box, target_txt, target_line, rep_txt):
+        for c in (ammo_panel, health_panel, info_box, target_txt, target_line, level_txt):
             c.update()
 
     def draw_pressure(value: float):
@@ -388,27 +448,30 @@ def game_view(nav, mode: str) -> ft.Control:
 
     paint_hud()
 
-    # ================= effects =================
-    def approach_start():
-        """The monster creeps closer for as long as the clock runs."""
-        box = slots["front"]["box"]
-        box.animate_scale = ft.Animation(int(game.attempt_seconds * 1000), ft.AnimationCurve.LINEAR)
-        box.scale = 1.12
-        box.update()
+    # ================= effects (all act on the monster in front of the gun) =================
+    def approach_start(slot=None):
+        """The monster in front creeps closer for as long as the clock runs."""
+        slot = slot or track.get(game.level)
+        if not slot:
+            return
+        slot["box"].animate_scale = ft.Animation(int(game.attempt_seconds * 1000), ft.AnimationCurve.LINEAR)
+        slot["box"].scale = 1.12
+        slot["box"].update()
 
-    def approach_reset():
-        box = slots["front"]["box"]
-        box.animate_scale = ft.Animation(150, ft.AnimationCurve.EASE_OUT)
-        box.scale = 1.0
-        box.update()
+    def approach_reset(slot=None):
+        slot = slot or track.get(game.level)
+        if not slot:
+            return
+        slot["box"].animate_scale = ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+        slot["box"].scale = 1.0
+        slot["box"].update()
 
     async def gauge_to(value: float):
         draw_pressure(value)
         await asyncio.sleep(0.45)
         draw_pressure(0)
 
-    async def fire_fx(reached: int):
-        f = slots["front"]
+    async def fire_fx(c, reached: int):
         await gauge_to(reached)
         flash_box.opacity, flash_box.scale = 1, 1.0
         gun_box.offset = ft.Offset(0, 0.10)
@@ -419,68 +482,50 @@ def game_view(nav, mode: str) -> ft.Control:
         gun_box.offset = ft.Offset(0, 0)
         flash_box.update()
         gun_box.update()
-        f["img"].src = sp.get(f["kind"], "flash").b64
-        f["img"].update()
-        for dx in (0.07, -0.07, 0.04, 0.0):
-            f["box"].offset = ft.Offset(FRONT_X + dx, 0.0)
-            f["box"].update()
-            await asyncio.sleep(0.05)
-        f["img"].src = sp.get(f["kind"]).b64
-        f["img"].update()
+        if c:
+            c["img"].src = mons.src(c["kind"], flash=True)
+            c["img"].update()
+            for dx in (0.07, -0.07, 0.04, 0.0):
+                c["box"].offset = ft.Offset(dx, 0.0)
+                c["box"].update()
+                await asyncio.sleep(0.05)
+            c["img"].src = mons.src(c["kind"])
+            c["img"].update()
 
-    async def miss_fx(reached: int):
-        f = slots["front"]
+    async def miss_fx(c, reached: int):
         await gauge_to(reached * 0.55)
-        f["box"].animate_scale = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
-        f["box"].scale = 1.3
+        if c:
+            c["box"].animate_scale = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
+            c["box"].scale = 1.3
+            c["box"].update()
         red_flash.opacity = 0.35
-        f["box"].update()
         red_flash.update()
         await asyncio.sleep(0.18)
-        f["box"].scale = 1.0
+        if c:
+            c["box"].scale = 1.0
+            c["box"].update()
         red_flash.opacity = 0
-        f["box"].update()
         red_flash.update()
         await asyncio.sleep(0.15)
 
-    async def kill_fx():
-        f, b = slots["front"], slots["back"]
-        f["box"].animate_offset = ft.Animation(450, ft.AnimationCurve.EASE_IN)
-        f["box"].opacity = 0
-        f["box"].offset = ft.Offset(FRONT_X, 0.35)
-        f["box"].scale = 0.85
-        f["box"].update()
-        await asyncio.sleep(0.5)
-        if b is None:
+    async def die_fx(c):
+        """Last monster of the run falls away (no next level to rotate to)."""
+        if not c:
             return
-        b["box"].animate_offset = ft.Animation(550, ft.AnimationCurve.EASE_IN_OUT)
-        b["box"].animate_scale = ft.Animation(550, ft.AnimationCurve.EASE_IN_OUT)
-        b["box"].offset = FRONT["offset"]
-        b["box"].scale = 1.0
-        b["box"].update()
-        await asyncio.sleep(0.6)
-        fresh = None
-        if game.monsters - game.kills - 1 > 0:
-            fresh = make_slot("demon" if b["kind"] == "imp" else "imp", BACK, hidden=True)
-        slots["front"], slots["back"] = b, fresh
-        layer.controls = layer_controls()
-        layer.update()
-        if fresh:
-            await asyncio.sleep(0.05)
-            fresh["box"].opacity = 1
-            fresh["box"].update()
-        b["box"].animate_offset = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
-        b["box"].animate_scale = ft.Animation(200, ft.AnimationCurve.EASE_OUT)
+        c["box"].animate_offset = ft.Animation(450, ft.AnimationCurve.EASE_IN)
+        c["box"].opacity = 0
+        c["box"].offset = ft.Offset(0, 0.35)
+        c["box"].scale = 0.85
+        c["box"].update()
+        await asyncio.sleep(0.5)
 
-    async def eaten_fx(reached: int):
-        f = slots["front"]
+    async def eaten_fx(c, reached: int):
         await gauge_to(reached * 0.55)
-        f["box"].animate_scale = ft.Animation(350, ft.AnimationCurve.EASE_IN)
-        f["box"].animate_offset = ft.Animation(350, ft.AnimationCurve.EASE_IN)
-        f["box"].scale = 3.2
-        f["box"].offset = ft.Offset(0, -0.1)
+        if c:
+            c["box"].animate_scale = ft.Animation(350, ft.AnimationCurve.EASE_IN)
+            c["box"].scale = 3.2
+            c["box"].update()
         red_flash.opacity = 0.6
-        f["box"].update()
         red_flash.update()
         show_banner("YOU WERE EATEN", "bad")
         await asyncio.sleep(1.7)
@@ -496,38 +541,38 @@ def game_view(nav, mode: str) -> ft.Control:
         result = save_run(user.id, mode, summary)
         nav.game_results(mode, summary, result)
 
-    async def apply_event(ev: str, reached: int):
+    async def apply_event(ev: str, lvl: int):
+        """lvl = the level that was in front of the gun when the input happened."""
+        reached = game.targets[lvl % REPS_PER_MONSTER]
+        c = track.get(lvl)
         try:
-            approach_reset()
-            if ev in ("hit", "kill", "win"):
-                await fire_fx(reached)
-                if ev == "hit":
-                    refresh_hud()
-                    approach_start()
-                elif ev == "kill":
-                    rep_txt.value = f"Rep {REPS_PER_MONSTER}/{REPS_PER_MONSTER}"
-                    rep_txt.update()
-                    await kill_fx()
-                    refresh_hud()
-                    approach_start()
-                else:
-                    rep_txt.value = f"Rep {REPS_PER_MONSTER}/{REPS_PER_MONSTER}"
-                    rep_txt.update()
-                    await kill_fx()
-                    refresh_hud()
-                    show_banner("YOU WIN!", "good")
-                    await asyncio.sleep(1.6)
-                    await finish()
-                    return
+            approach_reset(c)
+            if ev in ("hit", "kill"):
+                await fire_fx(c, reached)
+                refresh_hud()
+                if ev == "kill":
+                    show_banner("MONSTER CLEARED!", "good")
+                await rotate()                         # row rotates right: next level to the front
+                if ev == "kill":
+                    hide_banner()
+                approach_start()
+            elif ev == "win":
+                await fire_fx(c, reached)
+                refresh_hud()
+                await die_fx(c)
+                show_banner("YOU WIN!", "good")
+                await asyncio.sleep(1.6)
+                await finish()
+                return
             elif ev == "retry":
-                await miss_fx(reached)
+                await miss_fx(c, reached)
                 refresh_hud()
                 show_banner("TRY AGAIN", "warn")
                 await asyncio.sleep(0.7)
                 hide_banner()
                 approach_start()
             elif ev == "need_relax":
-                await miss_fx(reached)
+                await miss_fx(c, reached)
                 refresh_hud()
                 draw_timer()
                 show_banner("OUT OF TRIES - RELAX, SLOW BREATH, PRESS LEFT", "good")
@@ -537,8 +582,16 @@ def game_view(nav, mode: str) -> ft.Control:
                 await asyncio.sleep(0.9)
                 hide_banner()
                 approach_start()
+            elif ev == "back":
+                await miss_fx(c, reached)
+                refresh_hud()
+                show_banner(f"STEP BACK - REPLAY LEVEL {game.level + 1}", "bad")
+                await rotate()                         # row rotates left: previous level to the front
+                await asyncio.sleep(0.4)
+                hide_banner()
+                approach_start()
             elif ev == "eaten":
-                await eaten_fx(reached)
+                await eaten_fx(c, reached)
                 refresh_hud()
                 await finish()
                 return
@@ -552,7 +605,7 @@ def game_view(nav, mode: str) -> ft.Control:
     def press(name: str):
         if st["busy"] or game.over or not alive["v"]:
             return
-        reached = game.target                      # target before the rep advances
+        lvl = game.level                             # level in front of the gun before the input
         action = {"up": game.fire, "right": game.miss, "left": game.relax}.get(name)
         if action is None:
             return
@@ -562,7 +615,7 @@ def game_view(nav, mode: str) -> ft.Control:
         if ev == "bonus":
             hide_banner()
         st["busy"] = True
-        tasks.append(page.run_task(apply_event, ev, reached))
+        tasks.append(page.run_task(apply_event, ev, lvl))
 
     async def on_key(e):
         k = str(getattr(e, "key", "")).lower().replace(" ", "")
@@ -581,12 +634,13 @@ def game_view(nav, mode: str) -> ft.Control:
                 if game.over:
                     return
                 paused = st["busy"]
+                lvl = game.level
                 ev = game.tick(0.1, paused=paused)
                 if not paused:
                     draw_timer()
                 if ev:
                     st["busy"] = True
-                    tasks.append(page.run_task(apply_event, ev, game.target))
+                    tasks.append(page.run_task(apply_event, ev, lvl))
         except Exception:
             return
 
