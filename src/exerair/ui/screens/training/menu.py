@@ -1,6 +1,6 @@
 import flet as ft
 
-from exerair.core.game import ATTEMPT_SECONDS, MONSTERS_PER_RUN, TIERS, TRIES
+from exerair.core.game import ATTEMPT_SECONDS, MONSTERS_PER_RUN, REPS_PER_MONSTER, TIERS, TRIES
 from exerair.services.game import best_score
 
 BG = ["#0D0204", "#2A0508"]
@@ -54,10 +54,11 @@ def menu_view(nav, mode: str) -> ft.Control:
     def howto_block():
         steps = [
             "1  A TARGET IN cmH2O SHOWS ON THE METER. REACH IT BEFORE THE TIMER ENDS.",
-            "2  REACHED IT? PRESS UP (D-PAD OR ARROW UP) TO FIRE.",
+            "2  REACHED IT? PRESS UP (D-PAD OR ARROW UP) TO FIRE. THE ROW ROTATES RIGHT TO THE NEXT LEVEL.",
             f"3  COULD NOT REACH IT? PRESS RIGHT. YOU GET {TRIES} TRIES PER TARGET.",
             "4  OUT OF TRIES? RELAX, TAKE A SLOW BREATH, THEN PRESS LEFT FOR ONE BONUS TRY.",
-            f"5  MISS THE BONUS TRY AND THE MONSTER EATS YOU. CLEAR {MONSTERS_PER_RUN} MONSTERS TO WIN.",
+            "5  MISS THE BONUS TRY TOO? THE ROW ROTATES LEFT AND YOU REPLAY THE PREVIOUS LEVEL.",
+            f"6  FAIL ON LEVEL 1 AND THE MONSTER EATS YOU. CLEAR ALL {MONSTERS_PER_RUN * REPS_PER_MONSTER} LEVELS TO WIN.",
         ]
         return ft.Container(
             bgcolor="#1A0A0C",
