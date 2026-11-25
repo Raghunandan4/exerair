@@ -27,7 +27,8 @@ class ClinicHooks:
     - token: changes on every navigation, so refresh loops know when their screen is gone
     - starter: a loop the screen that was just built wants started
     - banner: the Clinics bar on the dashboard, if that is what is showing
-    - poll: every 2 seconds, pops up a request for the signed-in patient
+    - poll: every 2 seconds. Clinic: says "I'm online" and announces patients who connected.
+      Patient: pops up requests from clinics.
     """
 
     def __init__(self, nav):
@@ -39,6 +40,7 @@ class ClinicHooks:
         self.task = None
         self.dialog = None
         self.snoozed = set()
+        self.announced = set()
         self.last_ids = None
         self.user_id = None
 
@@ -72,8 +74,13 @@ class ClinicHooks:
         if not user or getattr(nav, "_landscape", False):
             return
         if user.id != self.user_id:                       # someone else signed in
-            self.user_id, self.snoozed, self.last_ids = user.id, set(), None
+            self.user_id, self.snoozed, self.announced, self.last_ids = user.id, set(), set(), None
         if clinic.is_clinician(user.id):
+            clinic.heartbeat(user.id)
+            for link in clinic.unseen_links(user.id):
+                if link["patient_id"] not in self.announced:
+                    self.announced.add(link["patient_id"])
+                    nav.page.show_dialog(ft.SnackBar(content=ft.Text(f"{link['name']} connected with your clinic")))
             return
         pending = clinic.pending_for_patient(user.id)
         ids = {r["id"] for r in pending}
@@ -106,9 +113,10 @@ class ClinicHooks:
             self.snoozed.add(req["id"])
             self._close()
 
-        def pill(label, on_click, filled):
+        def pill(label, on_click, filled, expand=False):
             return ft.Container(
-                padding=ft.Padding.symmetric(vertical=10, horizontal=16),
+                expand=expand, alignment=ft.Alignment.CENTER,
+                padding=ft.Padding.symmetric(vertical=13, horizontal=16),
                 bgcolor=p.mip_color if filled else ft.Colors.with_opacity(0.14, p.text),
                 border_radius=ft.BorderRadius.all(p.radius), on_click=on_click,
                 content=ft.Text(label, size=sz(14), weight=ft.FontWeight.W_700, color=white if filled else p.text),
@@ -129,14 +137,13 @@ class ClinicHooks:
                 ft.Text(req["clinic_name"], size=sz(18), weight=ft.FontWeight.W_700, color=p.text),
                 ft.Text(req["clinician_email"], size=sz(12), color=p.muted),
                 ft.Text(f"They would like to {ASK[req['scope']]}. You can take this back any time from Clinics.", size=sz(14), color=p.text),
+                ft.Container(height=8),
+                pill("Approve", answer(True), True),
+                ft.Row([pill("Not now", later, False, expand=True), pill("Deny", answer(False), False, expand=True)], spacing=14),
             ],
-            spacing=6, tight=True,
+            spacing=12, tight=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
-        self.dialog = ft.AlertDialog(
-            modal=True, bgcolor=p.card_bg, title=title, content=body,
-            actions=[pill("Not now", later, False), pill("Deny", answer(False), False), pill("Approve", answer(True), True)],
-            actions_alignment=ft.MainAxisAlignment.END,
-        )
+        self.dialog = ft.AlertDialog(modal=True, bgcolor=p.card_bg, title=title, content=body)
         nav.page.show_dialog(self.dialog)
 
     def _close(self):

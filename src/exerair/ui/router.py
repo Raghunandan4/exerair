@@ -163,6 +163,10 @@ class Navigator:
         from exerair.ui.screens.clinic_access import clinic_access_view
         self._go(lambda: clinic_access_view(self))
 
+    def clinic_find(self, e=None):
+        from exerair.ui.screens.clinic_find import clinic_find_view
+        self._go(lambda: clinic_find_view(self))
+
     def logout(self, e=None):
         self.state.user = None
         self.state.link = None

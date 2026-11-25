@@ -236,3 +236,56 @@ def test_resend_after_a_denial_and_forget_patient():
 
 def test_db_location_names_the_file(tmp_path):
     assert str(tmp_path) in clinic.db_location()
+
+
+def test_clinic_is_online_only_while_its_heartbeat_is_fresh(monkeypatch):
+    import time
+    patient, doc = pair()
+    assert clinic.is_online(doc.id) is False
+    clinic.heartbeat(doc.id)
+    assert clinic.is_online(doc.id) is True
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 60)
+    assert clinic.is_online(doc.id) is False
+
+
+def test_search_finds_clinics_and_shows_online_and_sharing():
+    patient, doc = pair()
+    clinic.heartbeat(doc.id)
+    hits = clinic.search_clinics(patient.id, "")
+    mine = next(h for h in hits if h["id"] == doc.id)
+    assert mine["online"] is True and mine["scopes"] == {}
+    assert doc.id in [h["id"] for h in clinic.search_clinics(patient.id, mine["clinic_name"][:2].lower())]
+    assert clinic.search_clinics(patient.id, "zzzzqq") == []
+
+
+def test_patient_can_connect_and_the_clinic_sees_it():
+    patient, doc = pair()
+    clinic.share_with_clinic(patient.id, doc.id, ["live", "monthly"])
+    assert clinic.granted_scopes(doc.id, patient.id) == {"live", "monthly"}
+    assert clinic.can_live(doc.id, patient.id)
+    assert [x["patient_id"] for x in clinic.unseen_links(doc.id)] == [patient.id]
+    clinic.mark_links_seen(doc.id, patient.id)
+    assert clinic.unseen_links(doc.id) == []
+    clinic.share_with_clinic(patient.id, doc.id, ["weekly"])          # update switches the rest off
+    assert clinic.granted_scopes(doc.id, patient.id) == {"weekly"}
+    assert clinic.unseen_ids(doc.id) == {patient.id}
+    assert clinic.stop_sharing(patient.id, doc.id) >= 1
+    assert clinic.granted_scopes(doc.id, patient.id) == set()
+
+
+def test_sharing_approves_a_waiting_request_instead_of_duplicating_it():
+    patient, doc = pair()
+    clinic.request_access(doc.id, "pat@x.com", "live")
+    clinic.share_with_clinic(patient.id, doc.id, ["live"])
+    assert clinic.pending_for_patient(patient.id) == []
+    assert clinic.granted_scopes(doc.id, patient.id) == {"live"}
+
+
+def test_sharing_needs_something_and_a_real_clinic():
+    import pytest
+    patient, doc = pair()
+    with pytest.raises(ValueError):
+        clinic.share_with_clinic(patient.id, doc.id, [])
+    with pytest.raises(ValueError):
+        clinic.share_with_clinic(patient.id, 99999, ["live"])

@@ -58,7 +58,8 @@ def clinic_access_view(nav) -> ft.Control:
     log_rows = [L.muted(f"{x['at']}  \u2022  {x['clinic_name']}: {x['what']}", 12) for x in log] or [L.muted("Nobody has looked at your data yet.", 13)]
 
     return L.page([
-        L.header("Clinics", "Who can see your training", back=nav.home),
+        L.header("Clinics", "Who can see your training", back=nav.consult),
+        L.button("Find a clinic", lambda e: nav.clinic_find(), primary=True),
         L.section("Requests waiting"),
         *pending_cards,
         L.section("Clinics with access"),

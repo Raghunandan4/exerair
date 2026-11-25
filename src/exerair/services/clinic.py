@@ -287,3 +287,176 @@ def db_location() -> str:
         return row["file"] if row and row["file"] else "(in memory)"
     except Exception as ex:
         return f"unknown ({ex})"
+
+
+# ---------------------------------------------------------------- presence, search, patient-started sharing
+import time as _time
+
+PRESENCE_SECONDS = 15
+_extra_ready = set()
+
+
+def _extra() -> None:
+    """Two small tables of our own, created on first use (no migration needed)."""
+    key = db_location()
+    if key in _extra_ready:
+        return
+    with db() as conn:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS clinic_presence (user_id INTEGER PRIMARY KEY, last_seen REAL NOT NULL)"
+        )
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS clinic_links ("
+            " clinician_id INTEGER NOT NULL, patient_id INTEGER NOT NULL,"
+            " created_at REAL NOT NULL, seen INTEGER NOT NULL DEFAULT 0,"
+            " PRIMARY KEY (clinician_id, patient_id))"
+        )
+    _extra_ready.add(key)
+
+
+def heartbeat(clinician_id: int) -> None:
+    """A signed-in clinic calls this every couple of seconds; patients see it as 'online'."""
+    _extra()
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO clinic_presence (user_id, last_seen) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET last_seen = excluded.last_seen",
+            (clinician_id, _time.time()),
+        )
+
+
+def is_online(clinician_id: int) -> bool:
+    _extra()
+    with db() as conn:
+        row = conn.execute("SELECT last_seen FROM clinic_presence WHERE user_id = ?", (clinician_id,)).fetchone()
+    return row is not None and _time.time() - row["last_seen"] < PRESENCE_SECONDS
+
+
+def search_clinics(patient_id: int, query: str = "", limit: int = 20) -> list:
+    """Clinics matching the text (name, clinician or email), online ones first, with what this patient already shares."""
+    ensure()
+    _extra()
+    like = f"%{(query or '').strip().lower()}%"
+    now = _time.time()
+    out = []
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT c.user_id AS id, c.clinic_name AS clinic_name, u.name AS name, u.email AS email "
+            "FROM clinicians c JOIN users u ON u.id = c.user_id "
+            "WHERE lower(c.clinic_name) LIKE ? OR lower(u.email) LIKE ? OR lower(u.name) LIKE ? "
+            "ORDER BY lower(c.clinic_name)",
+            (like, like, like),
+        ).fetchall()
+        for r in rows:
+            seen = conn.execute("SELECT last_seen FROM clinic_presence WHERE user_id = ?", (r["id"],)).fetchone()
+            scopes = {
+                x["scope"]: x["status"]
+                for x in conn.execute(
+                    "SELECT scope, status FROM clinic_requests WHERE clinician_id = ? AND patient_id = ? ORDER BY id",
+                    (r["id"], patient_id),
+                )
+            }
+            out.append({
+                "id": r["id"], "clinic_name": r["clinic_name"], "name": r["name"], "email": r["email"],
+                "online": seen is not None and now - seen["last_seen"] < PRESENCE_SECONDS,
+                "scopes": scopes,
+            })
+    out.sort(key=lambda c: (not c["online"], c["clinic_name"].lower()))
+    return out[:limit]
+
+
+def share_with_clinic(patient_id: int, clinician_id: int, scopes) -> list:
+    """The patient connects to a clinic on their own. The chosen things are approved right away, and anything
+    shared before but not picked this time is switched off."""
+    chosen = [s for s in SCOPES if s in set(scopes)]
+    if not chosen:
+        raise ValueError("Pick at least one thing to share")
+    ensure()
+    _extra()
+    changed = False
+    now = _time.time()
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM clinicians WHERE user_id = ?", (clinician_id,)).fetchone() is None:
+            raise ValueError("That clinic does not exist any more")
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(clinic_requests)")}
+        stamp = ", decided_at = CURRENT_TIMESTAMP" if "decided_at" in cols else ""
+        for scope in chosen:
+            row = conn.execute(
+                "SELECT id, status FROM clinic_requests WHERE clinician_id = ? AND patient_id = ? AND scope = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (clinician_id, patient_id, scope),
+            ).fetchone()
+            if row is None:
+                cur = conn.execute(
+                    "INSERT INTO clinic_requests (clinician_id, patient_id, scope, status) VALUES (?, ?, ?, 'approved')",
+                    (clinician_id, patient_id, scope),
+                )
+                if stamp:
+                    conn.execute("UPDATE clinic_requests SET decided_at = CURRENT_TIMESTAMP WHERE id = ?", (cur.lastrowid,))
+                changed = True
+            elif row["status"] != "approved":
+                conn.execute(f"UPDATE clinic_requests SET status = 'approved'{stamp} WHERE id = ?", (row["id"],))
+                changed = True
+        marks = ",".join("?" for _ in chosen)
+        cur = conn.execute(
+            f"UPDATE clinic_requests SET status = 'revoked'{stamp} WHERE clinician_id = ? AND patient_id = ? "
+            f"AND status = 'approved' AND scope NOT IN ({marks})",
+            (clinician_id, patient_id, *chosen),
+        )
+        changed = changed or cur.rowcount > 0
+        link = conn.execute(
+            "SELECT 1 FROM clinic_links WHERE clinician_id = ? AND patient_id = ?", (clinician_id, patient_id)
+        ).fetchone()
+        if link is None:
+            conn.execute(
+                "INSERT INTO clinic_links (clinician_id, patient_id, created_at, seen) VALUES (?, ?, ?, 0)",
+                (clinician_id, patient_id, now),
+            )
+        elif changed:
+            conn.execute(
+                "UPDATE clinic_links SET seen = 0, created_at = ? WHERE clinician_id = ? AND patient_id = ?",
+                (now, clinician_id, patient_id),
+            )
+    return chosen
+
+
+def stop_sharing(patient_id: int, clinician_id: int) -> int:
+    """The patient switches everything off for this clinic."""
+    ensure()
+    with db() as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(clinic_requests)")}
+        stamp = ", decided_at = CURRENT_TIMESTAMP" if "decided_at" in cols else ""
+        cur = conn.execute(
+            f"UPDATE clinic_requests SET status = 'revoked'{stamp} WHERE clinician_id = ? AND patient_id = ? "
+            "AND status IN ('approved', 'pending')",
+            (clinician_id, patient_id),
+        )
+        return cur.rowcount
+
+
+def unseen_links(clinician_id: int) -> list:
+    """Patients who connected to this clinic themselves and have not been opened yet."""
+    _extra()
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT l.patient_id AS patient_id, u.name AS name, u.email AS email "
+            "FROM clinic_links l JOIN users u ON u.id = l.patient_id "
+            "WHERE l.clinician_id = ? AND l.seen = 0 ORDER BY l.created_at",
+            (clinician_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def unseen_ids(clinician_id: int) -> set:
+    return {r["patient_id"] for r in unseen_links(clinician_id)}
+
+
+def mark_links_seen(clinician_id: int, patient_id=None) -> None:
+    _extra()
+    with db() as conn:
+        if patient_id is None:
+            conn.execute("UPDATE clinic_links SET seen = 1 WHERE clinician_id = ?", (clinician_id,))
+        else:
+            conn.execute(
+                "UPDATE clinic_links SET seen = 1 WHERE clinician_id = ? AND patient_id = ?", (clinician_id, patient_id)
+            )

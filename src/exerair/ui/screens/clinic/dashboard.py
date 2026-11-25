@@ -15,9 +15,11 @@ STATUS = {
 }
 
 
-def patient_card(nav, L, uid, p, changed):
+def patient_card(nav, L, uid, p, changed, fresh):
     scopes = p["scopes"]
-    state = scopes.get("live")
+    live_state = scopes.get("live")
+    live_ok = live_state == "approved"
+    any_ok = any(v == "approved" for v in scopes.values())
     first = p["name"].split()[0]
 
     def act(fn, message):
@@ -34,32 +36,50 @@ def patient_card(nav, L, uid, p, changed):
         if clinic.resend_request(uid, p["id"], "live") is None:
             clinic.request_access(uid, p["email"], "live")
 
+    def open_live(e):
+        clinic.mark_links_seen(uid, p["id"])
+        nav.clinic_live(p)
+
+    def open_consult(e):
+        clinic.mark_links_seen(uid, p["id"])
+        nav.clinic_consult(p)
+
     chips = []
-    if state == "approved" and live.is_live(p["id"]):
+    if p["id"] in fresh:
+        chips.append(L.chip("NEW: connected by patient", L.p.mip_color))
+    if live_ok and live.is_live(p["id"]):
         chips.append(L.chip("TRAINING NOW", GOOD))
     for s in clinic.SCOPES:
         if s in scopes:
             label, color = STATUS[scopes[s]]
             chips.append(L.chip(f"{clinic.LABELS[s]}: {label}", color))
 
-    extra = []
-    if state == "approved":
-        buttons = [
-            L.button("Live training", lambda e, p=p: nav.clinic_live(p), primary=True, expand=True),
-            L.button("Consultation", lambda e, p=p: nav.clinic_consult(p), expand=True),
-        ]
-    elif state == "pending":
+    extra, rows = [], []
+    if any_ok:
+        rows.append([
+            L.button("Live training", open_live, primary=live_ok, enabled=live_ok, expand=True),
+            L.button("Consultation", open_consult, primary=not live_ok, expand=True),
+        ])
+        if live_state == "pending":
+            extra.append(L.muted(f"Live training: waiting for {first} to accept.", 13))
+            rows.append([
+                L.button("Cancel request", act(lambda: clinic.cancel_request(uid, p["id"], "live"), f"Request to {first} cancelled."), expand=True),
+                L.button("Resend", act(resend, f"Request sent to {first} again."), expand=True),
+            ])
+        elif not live_ok:
+            rows.append([L.button("Request live access", act(resend, f"Request sent to {first}."), expand=True)])
+    elif live_state == "pending":
         extra.append(L.muted(f"Waiting for {first} to accept on their dashboard.", 13))
-        buttons = [
+        rows.append([
             L.button("Cancel request", act(lambda: clinic.cancel_request(uid, p["id"], "live"), f"Request to {first} cancelled."), expand=True),
             L.button("Resend", act(resend, f"Request sent to {first} again."), primary=True, expand=True),
-        ]
+        ])
     else:
-        extra.append(L.muted(f"{first} has not given live access.", 13))
-        buttons = [
+        extra.append(L.muted(f"{first} is not sharing anything with you right now.", 13))
+        rows.append([
             L.button("Remove", act(lambda: clinic.forget_patient(uid, p["id"]), f"{first} removed from your list."), expand=True),
             L.button("Ask again", act(resend, f"Request sent to {first}."), primary=True, expand=True),
-        ]
+        ])
     return L.card(ft.Column([
         ft.Row([
             avatar(p["name"], avatar_color(p["id"]), 44),
@@ -67,7 +87,7 @@ def patient_card(nav, L, uid, p, changed):
         ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ft.Row(chips, spacing=6, run_spacing=6, wrap=True),
         *extra,
-        ft.Row(buttons, spacing=10),
+        *[ft.Row(r, spacing=10) for r in rows],
     ], spacing=12))
 
 
@@ -83,9 +103,11 @@ def clinic_home_view(nav, note=""):
     rows = ft.Column(spacing=12)
 
     def fill():
-        cards = [patient_card(nav, L, user.id, p, changed) for p in clinic.patients_of(user.id)]
+        fresh = clinic.unseen_ids(user.id)
+        patients = sorted(clinic.patients_of(user.id), key=lambda p: p["id"] not in fresh)
+        cards = [patient_card(nav, L, user.id, p, changed, fresh) for p in patients]
         if not cards:
-            cards = [L.card(L.muted("No patients yet. Add one above with their ExerAir email.", 13))]
+            cards = [L.card(L.muted("No patients yet. Add one below, or wait for a patient to find your clinic and connect.", 13))]
         rows.controls = cards
 
     def changed(msg):
@@ -112,7 +134,7 @@ def clinic_home_view(nav, note=""):
 
     add_card = L.card(ft.Column([
         L.text("Add a patient", 17, bold=True),
-        L.muted("They get a pop-up and decide. You start with live training.", 13),
+        L.muted("They get a pop-up and decide. Patients can also find your clinic and connect on their own.", 13),
         email,
         L.button("Request live access", ask, primary=True),
         status,
@@ -133,8 +155,9 @@ def clinic_home_view(nav, note=""):
     get_hooks(nav).starter = refresh
     return L.page([
         L.header(f"Hi, {first}", clinic_name),
-        add_card,
+        ft.Row([L.chip("ONLINE to patients", GOOD)]),
         L.section("Your patients"),
         rows,
+        add_card,
         L.muted(f"Database: {clinic.db_location()}", 10),
     ])

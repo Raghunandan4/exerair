@@ -35,7 +35,7 @@ class ClinicBanner:
         else:
             sub = "No clinic connected" if n == 0 else (f"{n} clinic can see your training" if n == 1 else f"{n} clinics can see your training")
             badge = ft.Icon(ft.Icons.CHEVRON_RIGHT, color=white)
-            handler = lambda e: nav.clinic_access()
+            handler = (lambda e: nav.clinic_find()) if n == 0 else (lambda e: nav.clinic_access())
         self.control.on_click = handler
         self.control.content = ft.Row(
             [
