@@ -5,6 +5,7 @@ import flet as ft
 from exerair.core import monsters as mons
 from exerair.core import sprites as sp
 from exerair.core.game import AMMO_SLOTS, TIERS, Game
+from exerair.services import live as live_svc
 from exerair.services.game import save_run
 
 MONO = "monospace"
@@ -82,6 +83,7 @@ def game_view(nav, mode: str) -> ft.Control:
     def stop_all():
         alive["v"] = False
         page.on_keyboard_event = None
+        live_svc.clear(user.id)
         for t in tasks:
             try:
                 t.cancel()
@@ -484,10 +486,13 @@ def game_view(nav, mode: str) -> ft.Control:
 
     def refresh_hud():
         paint_hud()
+        push()
         for c in (ammo_panel, health_panel, info_box, target_txt, target_line, level_txt):
             c.update()
 
     def draw_pressure(value: float):
+        st["pressure"] = value
+        push()
         fill.height = GAUGE_INNER * min(value / scale_max(), 1.0)
         num.value = f"{value:.0f}"
         gauge_col.update()
@@ -508,7 +513,21 @@ def game_view(nav, mode: str) -> ft.Control:
         timer_bar.update()
         time_txt.update()
 
+    def push():
+        """Latest training state for a clinic that was given live access (never raises)."""
+        live_svc.publish(user.id, {
+            "train_mode": mode, "label": label, "start_tier": game.start_tier,
+            "phase": game.phase, "rule": game.mode, "idx": game.idx, "total": game.total,
+            "ladder": list(game.ladder), "hit": sorted(game.hit_set), "target": game.target,
+            "level": game.level_no, "pos": game.level_pos, "size": game.level_size,
+            "time_left": round(game.time_left, 1), "attempt_seconds": game.attempt_seconds,
+            "ammo": game.ammo, "bonus": game.bonus, "health": game.health, "score": game.score,
+            "pressure": st.get("pressure", 0), "scale": round(scale_max(), 1),
+            "hits": game.hits, "steps_back": game.steps_back,
+        })
+
     paint_hud()
+    push()
 
     # ================= effects (all act on the monster in front of the gun) =================
     def approach_start(slot=None):
@@ -595,6 +614,7 @@ def game_view(nav, mode: str) -> ft.Control:
     def stop_input():
         alive["v"] = False
         page.on_keyboard_event = None
+        live_svc.clear(user.id)
 
     async def finish():
         """Save the run, then show the results (estimated max + high scores)."""
@@ -607,6 +627,7 @@ def game_view(nav, mode: str) -> ft.Control:
         """idx_before = the target that was in front of the gun when the input happened."""
         reached = game.ladder[idx_before]
         c = track.get(idx_before)
+        live_svc.add_event(user.id, live_svc.describe(ev, reached, game.target))
         try:
             approach_reset(c)
             if ev in ("hit", "prompt", "recheck"):
@@ -720,6 +741,9 @@ def game_view(nav, mode: str) -> ft.Control:
                 ev = game.tick(0.1, paused=paused)
                 if not paused:
                     draw_timer()
+                    st["n"] = st.get("n", 0) + 1
+                    if st["n"] % 5 == 0:
+                        push()
                 if ev:
                     st["busy"] = True
                     tasks.append(page.run_task(apply_event, ev, idx_before))

@@ -233,6 +233,8 @@ def _patient_view(nav) -> ft.Control:
     if new_trophies:
         announce_trophies(nav, new_trophies)
 
+
+
     body = ft.Column(
         [header, progress_card, trophy_card, menu],
         expand=True,
