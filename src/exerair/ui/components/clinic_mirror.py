@@ -7,19 +7,29 @@ import flet as ft
 from exerair.core.storage import db
 from exerair.services import clinic, history
 
-LIMITS = {}          # patient id -> oldest day the clinic may see (None = no limit)
+
+class LimitedId(int):
+    """A patient id that remembers the oldest day a clinic may see. Only the clinic's copy of the screen
+    carries it, so the patient's own app (same id, plain int) is never filtered, even in one server process."""
+
+    cutoff = None
+
+    def __new__(cls, value, cutoff=None):
+        obj = super().__new__(cls, value)
+        obj.cutoff = cutoff
+        return obj
 
 
 def _install_window_limit() -> None:
-    """The patient's own History screen reads days through history.load_days. Wrap it so a clinic only
+    """The patient's own History screen reads days through history.load_days. Wrap it so a LimitedId only
     ever gets the window the patient shared (weekly = last 7 days and so on)."""
     if getattr(history.load_days, "_clinic_limited", False):
         return
     original = history.load_days
 
     def limited(user_id):
-        days = original(user_id)
-        cutoff = LIMITS.get(user_id)
+        days = original(int(user_id))
+        cutoff = getattr(user_id, "cutoff", None)
         if cutoff is None:
             return days
         return {d: v for d, v in days.items() if d >= cutoff}
@@ -29,12 +39,11 @@ def _install_window_limit() -> None:
     history.load_days = limited
 
 
-def window_report(patient_id: int) -> str:
+def window_report(patient_id: int, cutoff=None) -> str:
     """One line saying what the clinic can see, so an empty page is never a mystery."""
     fn = history.load_days
     base = getattr(fn, "_original", fn)
-    stored = base(patient_id)
-    cutoff = LIMITS.get(patient_id)
+    stored = base(int(patient_id))
     inside = [d for d in stored if cutoff is None or d >= cutoff]
     if not stored:
         return "This patient has no training recorded yet."
@@ -43,13 +52,14 @@ def window_report(patient_id: int) -> str:
     return f"{len(inside)} training days inside the shared window ({len(stored)} stored in total)."
 
 
-def patient_user(patient_id: int):
+def patient_user(patient_id: int, cutoff=None):
     with db() as conn:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (patient_id,)).fetchone()
+        row = conn.execute("SELECT * FROM users WHERE id = ?", (int(patient_id),)).fetchone()
     if row is None:
         raise LookupError("That patient no longer exists")
     data = dict(row)
     data.setdefault("age_band", "adult")
+    data["id"] = LimitedId(data["id"], cutoff)
     return NS(**data)
 
 
@@ -109,17 +119,15 @@ def draw_history(nav, L, patient, widest, back, notice):
         except Exception:
             pass
 
-    LIMITS.pop(patient["id"], None)
     span = clinic.DAYS.get(widest) if widest else None
-    if span is not None:
-        LIMITS[patient["id"]] = date.today() - timedelta(days=span - 1)
+    cutoff = date.today() - timedelta(days=span - 1) if span is not None else None
     try:
-        line = window_report(patient["id"])
+        line = window_report(patient["id"], cutoff)
     except Exception as ex:
         line = f"Could not count {patient['name']}'s days: {type(ex).__name__}: {ex}"
     try:
         from exerair.ui.screens.history.overview import history_view
-        proxy = ViewAs(nav, patient_user(patient["id"]), back, render, notice)
+        proxy = ViewAs(nav, patient_user(patient["id"], cutoff), back, render, notice)
         host.content = history_view(proxy)
     except Exception as ex:
         host.content = L.card(L.muted(f"Could not draw {patient['name']}'s history: {type(ex).__name__}: {ex}", 13))
