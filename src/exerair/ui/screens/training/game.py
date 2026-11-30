@@ -71,7 +71,7 @@ def game_view(nav, mode: str) -> ft.Control:
     page = nav.page
     user = nav.state.user
     label, short, accent = MODE[mode]
-    game = Game(nav.state.tier)
+    game = Game(nav.state.tier, start_target=(getattr(nav.state, "start_targets", None) or {}).get(mode))
     alive = {"v": True}
     tasks = []
     st = {"busy": False}
