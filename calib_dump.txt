@@ -1,0 +1,498 @@
+=== core/storage.py
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+USERS_V1 = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('patient', 'moderator')),
+    age_band TEXT NOT NULL CHECK (age_band IN ('child', 'adult', 'senior')),
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+PROFILES_V2 = """
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    phone TEXT,
+    avatar_color TEXT NOT NULL DEFAULT '#8C1D40',
+    height_cm INTEGER,
+    weight_kg REAL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+SESSIONS_V3 = """
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('mip', 'mep')),
+    reps INTEGER NOT NULL CHECK (reps >= 0),
+    peak_cmh2o REAL NOT NULL DEFAULT 0,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+SESSIONS_IDX_V3 = "CREATE INDEX IF NOT EXISTS idx_sessions_user_day ON sessions (user_id, day)"
+
+TROPHIES_V3 = """
+CREATE TABLE IF NOT EXISTS user_trophies (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    trophy_key TEXT NOT NULL,
+    unlocked_on TEXT NOT NULL,
+    PRIMARY KEY (user_id, trophy_key)
+)
+"""
+
+CONSULT_V5 = """
+CREATE TABLE IF NOT EXISTS consult_shares (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id TEXT NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('chat', 'voice', 'video')),
+    topics TEXT NOT NULL DEFAULT '',
+    scopes TEXT NOT NULL DEFAULT '',
+    range_key TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TEXT
+)
+"""
+
+CONSULT_IDX_V5 = "CREATE INDEX IF NOT EXISTS idx_shares_user ON consult_shares (user_id, revoked_at)"
+
+GAME_V6 = """
+CREATE TABLE IF NOT EXISTS game_scores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK (mode IN ('mip', 'mep')),
+    tier TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    hits INTEGER NOT NULL,
+    kills INTEGER NOT NULL,
+    best_cmh2o REAL NOT NULL DEFAULT 0,
+    won INTEGER NOT NULL DEFAULT 0,
+    seconds INTEGER NOT NULL DEFAULT 0,
+    played_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+
+GAME_IDX_V6 = "CREATE INDEX IF NOT EXISTS idx_game_scores_user ON game_scores (user_id, mode, tier, score)"
+
+CLINIC_V7 = """
+CREATE TABLE IF NOT EXISTS clinicians (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    clinic_name TEXT NOT NULL
+)
+"""
+CLINIC_REQ_V7 = """
+CREATE TABLE IF NOT EXISTS clinic_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clinician_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL CHECK (scope IN ('live', 'weekly', 'monthly', 'yearly', 'all')),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied', 'revoked')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_at TEXT
+)
+"""
+CLINIC_REQ_IDX_V7 = "CREATE INDEX IF NOT EXISTS idx_clinic_requests ON clinic_requests (patient_id, status, clinician_id)"
+CLINIC_LOG_V7 = """
+CREATE TABLE IF NOT EXISTS clinic_access_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    clinician_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    patient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    what TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+LIVE_STATE_V7 = """
+CREATE TABLE IF NOT EXISTS live_state (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    updated REAL NOT NULL,
+    payload TEXT NOT NULL
+)
+"""
+LIVE_EVENTS_V7 = """
+CREATE TABLE IF NOT EXISTS live_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    ts REAL NOT NULL,
+    text TEXT NOT NULL
+)
+"""
+LIVE_EVENTS_IDX_V7 = "CREATE INDEX IF NOT EXISTS idx_live_events_user ON live_events (user_id, id)"
+
+# version -> statements. Never edit an old entry; add a new version instead.
+MIGRATIONS = {
+    1: [USERS_V1],
+    2: ["ALTER TABLE users ADD COLUMN updated_at TEXT", PROFILES_V2],
+    3: [SESSIONS_V3, SESSIONS_IDX_V3, TROPHIES_V3],
+    4: ["ALTER TABLE user_profiles ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'system'"],
+    5: [CONSULT_V5, CONSULT_IDX_V5],
+    6: [GAME_V6, GAME_IDX_V6],
+    7: [CLINIC_V7, CLINIC_REQ_V7, CLINIC_REQ_IDX_V7, CLINIC_LOG_V7, LIVE_STATE_V7, LIVE_EVENTS_V7, LIVE_EVENTS_IDX_V7],
+}
+
+
+def db_path() -> Path:
+    base = (
+        os.getenv("EXERAIR_DB_DIR")
+        or os.getenv("FLET_APP_STORAGE_DATA")
+        or str(Path.cwd() / "data")
+    )
+    folder = Path(base)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "exerair.db"
+
+
+@contextmanager
+def db():
+    conn = sqlite3.connect(db_path())
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    with db() as conn:
+        current = conn.execute("PRAGMA user_version").fetchone()[0]
+        for version in sorted(MIGRATIONS):
+            if version > current:
+                for stmt in MIGRATIONS[version]:
+                    conn.execute(stmt)
+                conn.execute(f"PRAGMA user_version = {version}")
+=== services/game.py
+from exerair.core.storage import db, init_db
+from exerair.services.history import add_session
+
+
+def save_run(user_id: int, mode: str, summary: dict) -> dict:
+    """Stores a finished run and returns {"id": row id, "rank": 1-based rank in mode + tier}.
+
+    A run with at least one hit is also logged as a normal training session, so it counts
+    toward History, the daily rings and trophies.
+    """
+    init_db()
+    tier, score = summary["tier"], int(summary["score"])
+    with db() as conn:
+        cur = conn.execute(
+            "INSERT INTO game_scores (user_id, mode, tier, score, hits, kills, best_cmh2o, won, seconds) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                user_id, mode, tier, score, int(summary["hits"]), int(summary["kills"]),
+                float(summary["best"]), 1 if summary["won"] else 0, int(summary["seconds"]),
+            ),
+        )
+        run_id = cur.lastrowid
+        # earlier runs with an equal or higher score rank ahead of this one
+        ahead = conn.execute(
+            "SELECT COUNT(*) FROM game_scores "
+            "WHERE user_id = ? AND mode = ? AND tier = ? AND id != ? AND score >= ?",
+            (user_id, mode, tier, run_id, score),
+        ).fetchone()[0]
+    if int(summary["hits"]) > 0:
+        add_session(user_id, mode, int(summary["hits"]), float(summary["best"]), max(1, int(summary["seconds"])))
+    return {"id": run_id, "rank": ahead + 1}
+
+
+def top_scores(user_id: int, mode: str, tier: str, limit: int = 3) -> list:
+    init_db()
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, score, tier, hits, kills, best_cmh2o, won, seconds, played_at FROM game_scores "
+            "WHERE user_id = ? AND mode = ? AND tier = ? ORDER BY score DESC, id ASC LIMIT ?",
+            (user_id, mode, tier, limit),
+        ).fetchall()
+    return [
+        {
+            "id": r["id"], "score": r["score"], "tier": r["tier"], "hits": r["hits"], "kills": r["kills"],
+            "best": r["best_cmh2o"], "won": bool(r["won"]), "seconds": r["seconds"], "played_at": r["played_at"],
+        }
+        for r in rows
+    ]
+
+
+def best_score(user_id: int, mode: str, tier: str):
+    top = top_scores(user_id, mode, tier, 1)
+    return top[0]["score"] if top else None
+=== training/intro.py
+import asyncio
+
+import flet as ft
+
+from exerair.services.history import intro_highlights
+
+BG = ["#0D0204", "#2A0508"]
+MONO = "monospace"
+AMBER = "#FFC627"
+MODE_INFO = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
+ICONS = {
+    "last": ft.Icons.HISTORY,
+    "best": ft.Icons.MILITARY_TECH,
+    "today": ft.Icons.TODAY,
+    "trophy": ft.Icons.EMOJI_EVENTS,
+    "streak": ft.Icons.LOCAL_FIRE_DEPARTMENT,
+}
+
+
+def mono(text, size=14, color="#FFFFFF", weight=ft.FontWeight.BOLD, **kw):
+    return ft.Text(text, size=size, color=color, weight=weight, font_family=MONO, **kw)
+
+
+def intro_view(nav, mode: str) -> ft.Control:
+    """Portrait: highlights drop in, a big READY! message, then the landscape game menu."""
+    page = nav.page
+    user = nav.state.user
+    label, short, accent = MODE_INFO[mode]
+    alive = {"v": True}
+    highlights = intro_highlights(user, mode)
+
+    def leave(e=None):
+        alive["v"] = False
+        nav.home()
+
+    # ---------- phase 1: highlights dropping onto the loading screen ----------
+    segs = [ft.Container(expand=True, height=14, bgcolor="#3A1014") for _ in range(20)]
+    seg_row = ft.Row(segs, spacing=3)
+    heading = mono("GAME LOADING", 26, AMBER)
+
+    def card(h):
+        return ft.Container(
+            offset=ft.Offset(0, -6),
+            opacity=0,
+            animate_offset=ft.Animation(800, ft.AnimationCurve.BOUNCE_OUT),
+            animate_opacity=ft.Animation(250, ft.AnimationCurve.LINEAR),
+            bgcolor="#1A0A0C",
+            border=ft.Border.all(2, accent),
+            border_radius=ft.BorderRadius.all(4),
+            padding=12,
+            content=ft.Row(
+                [
+                    ft.Icon(ICONS.get(h.kind, ft.Icons.STAR), color=accent, size=30),
+                    ft.Column(
+                        [mono(h.title.upper(), 10, "#C9A0A0"), mono(h.value, 20), mono(h.sub, 11, "#C9A0A0")],
+                        spacing=1,
+                        expand=True,
+                    ),
+                ],
+                spacing=12,
+            ),
+        )
+
+    cards = [card(h) for h in highlights]
+    loading = ft.Column(
+        [heading, seg_row, ft.Container(height=8), ft.Column(cards, spacing=10)],
+        spacing=14,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+
+    # ---------- phase 2: big READY! message ----------
+    ready_txt = mono("READY!", 64, AMBER)
+    ready_box = ft.Container(
+        scale=0.4,
+        opacity=0,
+        animate_scale=ft.Animation(450, ft.AnimationCurve.EASE_OUT_BACK),
+        animate_opacity=ft.Animation(250, ft.AnimationCurve.LINEAR),
+        content=ready_txt,
+    )
+    ready_view = ft.Column(
+        [
+            ready_box,
+            mono(f"{label} MODE", 16, accent),
+            mono("Entering the arena...", 12, "#C9A0A0"),
+        ],
+        alignment=ft.MainAxisAlignment.CENTER,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=18,
+        expand=True,
+    )
+
+    stage = ft.Container(expand=True, content=loading)
+
+    async def sequence():
+        try:
+            await asyncio.sleep(0.5)
+            per = len(segs) // len(cards)
+            filled = 0
+            for c in cards:
+                if not alive["v"]:
+                    return
+                c.offset = ft.Offset(0, 0)
+                c.opacity = 1
+                c.update()
+                for _ in range(per):
+                    segs[filled].bgcolor = accent
+                    filled += 1
+                    seg_row.update()
+                    await asyncio.sleep(0.12)
+                await asyncio.sleep(0.45)
+            while filled < len(segs):
+                segs[filled].bgcolor = accent
+                filled += 1
+                seg_row.update()
+                await asyncio.sleep(0.05)
+            heading.value = "ALL SET"
+            heading.update()
+            await asyncio.sleep(0.6)
+
+            if not alive["v"]:
+                return
+            stage.content = ready_view
+            stage.update()
+            await asyncio.sleep(0.05)
+            ready_box.scale = 1.0
+            ready_box.opacity = 1
+            ready_box.update()
+            await asyncio.sleep(0.7)
+            ready_box.scale = 1.12
+            ready_box.update()
+            await asyncio.sleep(0.2)
+            ready_box.scale = 1.0
+            ready_box.update()
+            await asyncio.sleep(0.6)
+
+            if alive["v"]:
+                nav.game_menu(mode)
+        except Exception:
+            return
+
+    page.run_task(sequence)
+
+    top = ft.Row(
+        [
+            ft.IconButton(icon=ft.Icons.CLOSE, icon_color="#FFFFFF", on_click=leave),
+            mono(f"{short} TRAINING", 14, accent),
+        ],
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    body = ft.Column([top, stage], expand=True, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    return ft.Container(
+        expand=True,
+        gradient=ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER, colors=BG),
+        padding=ft.Padding.symmetric(vertical=8, horizontal=18),
+        content=ft.SafeArea(content=body, expand=True),
+    )
+=== core/game.py 32-100 and 197-end
+class Game:
+    def __init__(self, tier: str = "T1", attempt_seconds: float = ATTEMPT_SECONDS):
+        if tier not in TIERS:
+            raise ValueError(f"unknown tier {tier!r}")
+        names = ["T1", "T2"] if tier == "T1" else ["T2"]
+        self.start_tier = tier
+        self.ladder = [t for n in names for t in TIERS[n]]
+        self.tier_of = [n for n in names for _ in TIERS[n]]
+        self.total = len(self.ladder)
+        self.attempt_seconds = attempt_seconds
+        self.idx = 0                 # position on the ladder
+        self.mode = "normal"         # "normal" | "check" (replaying the previous target) | "final" (one last try)
+        self._return_to = None       # ladder position to come back to after a consistency check
+        self.ammo = TRIES
+        self.bonus = False           # True while playing the relax-granted try
+        self.phase = "aim"           # "aim" | "relax" | "prompt" | "eaten" | "won"
+        self.time_left = attempt_seconds
+        self.score = 0
+        self.hits = 0
+        self.steps_back = 0
+        self.best = 0
+        self.health = 100
+        self.elapsed = 0.0
+        self.hit_set = set()         # ladder positions hit at least once
+        self.failed_at = None        # target (cmH2O) where the run ended in a failure
+
+    # ---- read-only helpers ----
+    @property
+    def over(self) -> bool:
+        return self.phase in ("eaten", "won")
+
+    @property
+    def target(self) -> int:
+        return self.ladder[min(self.idx, self.total - 1)]
+
+    @property
+    def tier_name(self) -> str:
+        return self.tier_of[min(self.idx, self.total - 1)]
+
+    @property
+    def level_no(self) -> int:
+        return 1 if self.tier_name == "T1" else 2
+
+    @property
+    def level_pos(self) -> int:
+        """1-based position inside the current level (tier)."""
+        i = min(self.idx, self.total - 1)
+        return sum(1 for k in range(i) if self.tier_of[k] == self.tier_of[i]) + 1
+
+    @property
+    def level_size(self) -> int:
+        return self.tier_of.count(self.tier_name)
+
+    @property
+    def kills(self) -> int:
+        return len(self.hit_set)
+
+    @property
+    def estimate(self):
+        """Halfway between the best target hit below the failed one and the failed one."""
+        if self.failed_at is None:
+            return None
+        below = [self.ladder[i] for i in self.hit_set if self.ladder[i] < self.failed_at]
+        return ((max(below) if below else 0) + self.failed_at) / 2
+
+    def slots(self):
+        """(left, center, right) ladder positions of the three visible monsters; None = empty."""
+        left = self.idx - 1 if self.idx > 0 else None
+        right = self.idx + 1 if self.idx + 1 < self.total else None
+    def summary(self) -> dict:
+        return {
+            "tier": self.start_tier,
+            "score": self.score,
+            "hits": self.hits,
+            "kills": self.kills,
+            "best": self.best,
+            "won": self.phase == "won",
+            "seconds": int(self.elapsed),
+            "steps_back": self.steps_back,
+            "failed_at": self.failed_at,
+            "estimate": self.estimate,
+            "cleared_all": len(self.hit_set) >= self.total,
+        }
+=== nav and state
+src/exerair/ui/screens/training/results.py:44:    top = top_scores(user.id, mode, summary["tier"], CARDS)
+src/exerair/ui/screens/training/results.py:104:                                f"{row['tier']} . {row['kills']} kills . best {row['best']:.0f} cmH2O",
+src/exerair/ui/screens/training/results.py:120:        [mono(f"TOP SCORES  .  {label}  .  {summary['tier']}", 11, DIM), *cards],
+src/exerair/ui/screens/training/menu.py:25:    tier = nav.state.tier
+src/exerair/ui/screens/training/menu.py:26:    other_tier = "T2" if tier == "T1" else "T1"
+src/exerair/ui/screens/training/menu.py:27:    best = best_score(user.id, mode, tier)
+src/exerair/ui/screens/training/menu.py:86:    def switch_tier(e):
+src/exerair/ui/screens/training/menu.py:87:        nav.state.tier = other_tier
+src/exerair/ui/screens/training/menu.py:108:                mono(f"TIER    {tier}: " + " ".join(str(t) for t in TIERS[tier]), 11),
+src/exerair/ui/screens/training/menu.py:120:            button(mono(f"LEVEL TIER: {tier}  (TAP FOR {other_tier})", 12), switch_tier),
+src/exerair/ui/screens/training/countdown.py:70:    info = mono(f"{label} MODE  .  TIER {nav.state.tier}", 12, accent)
+src/exerair/ui/screens/history/trophies.py:79:        tier_color = TIER_STYLE[t.tier][1]
+src/exerair/ui/screens/history/trophies.py:82:                f"Unlocked {st.unlocked_on.strftime('%b %d, %Y')}  \u00b7  +{TIER_POINTS[t.tier]} pts",
+src/exerair/ui/screens/history/trophies.py:87:            bar = RoundedBar(page, st.progress, tier_color, ft.Colors.with_opacity(0.2, tier_color), height=8)
+src/exerair/ui/screens/history/trophies.py:97:                    trophy_badge(t.tier, 52, unlocked=got),
+src/exerair/ui/screens/history/trophies.py:103:                                    ft.Text(t.tier.title(), size=sz(11), weight=ft.FontWeight.W_700, color=tier_color),
+src/exerair/ui/components/trophy.py:15:def trophy_badge(tier: str, size: int = 48, unlocked: bool = True) -> ft.Container:
+src/exerair/ui/components/trophy.py:16:    c1, c2, icon = TIER_STYLE[tier]
+src/exerair/ui/components/trophy.py:55:                    trophy_badge(L.trophy.tier, 64),
+src/exerair/ui/components/trophy.py:61:                                f"{L.trophy.tier.title()}  \u00b7  {L.unlocked_on.strftime('%b %d, %Y')}",
+src/exerair/ui/components/trophy.py:141:    top = sorted(newly, key=lambda s: TIER_ORDER.index(s.trophy.tier))[0]
+src/exerair/ui/components/trophy.py:148:                [trophy_badge(top.trophy.tier, 32), ft.Text(text, color="#FFFFFF", expand=True)],
+src/exerair/ui/router.py:116:    def session_intro(self, mode: str):
+src/exerair/ui/router.py:119:    def game_menu(self, mode: str):
+src/exerair/ui/router.py:128:    def game_results(self, mode: str, summary: dict, result: dict):
+src/exerair/ui/state.py:7:class AppState:
+src/exerair/ui/state.py:11:    tier: str = "T1"                # manual level tier for the game: "T1" or "T2"

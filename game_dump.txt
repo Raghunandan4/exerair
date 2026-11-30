@@ -1,0 +1,266 @@
+=== game.py 486-560
+
+    def refresh_hud():
+        paint_hud()
+        push()
+        for c in (ammo_panel, health_panel, info_box, target_txt, target_line, level_txt):
+            c.update()
+
+    def draw_pressure(value: float):
+        st["pressure"] = value
+        push()
+        fill.height = GAUGE_INNER * min(value / scale_max(), 1.0)
+        num.value = f"{value:.0f}"
+        gauge_col.update()
+
+    def draw_timer():
+        if game.phase == "aim":
+            frac = game.time_left / game.attempt_seconds
+            time_txt.value = f"Time {game.time_left:.1f}s"
+            urgent = game.time_left < 3
+        else:
+            frac, urgent = 0.0, False
+            time_txt.value = "Time --"
+        a = int(frac * 1000)
+        t_fill.visible = a > 0
+        t_fill.expand = max(a, 1)
+        t_rest.expand = max(1000 - a, 1)
+        t_fill.bgcolor = "#FF5E5E" if urgent else BRIGHT
+        timer_bar.update()
+        time_txt.update()
+
+    def push():
+        """Latest training state for a clinic that was given live access (never raises)."""
+        live_svc.publish(user.id, {
+            "train_mode": mode, "label": label, "start_tier": game.start_tier,
+            "phase": game.phase, "rule": game.mode, "idx": game.idx, "total": game.total,
+            "ladder": list(game.ladder), "hit": sorted(game.hit_set), "target": game.target,
+            "level": game.level_no, "pos": game.level_pos, "size": game.level_size,
+            "time_left": round(game.time_left, 1), "attempt_seconds": game.attempt_seconds,
+            "ammo": game.ammo, "bonus": game.bonus, "health": game.health, "score": game.score,
+            "pressure": st.get("pressure", 0), "scale": round(scale_max(), 1),
+            "hits": game.hits, "steps_back": game.steps_back,
+        })
+
+    paint_hud()
+    push()
+
+    # ================= effects (all act on the monster in front of the gun) =================
+    def approach_start(slot=None):
+        """The monster in front creeps closer for as long as the clock runs."""
+        slot = slot or track.get(game.idx)
+        if not slot:
+            return
+        slot["box"].animate_scale = ft.Animation(int(game.attempt_seconds * 1000), ft.AnimationCurve.LINEAR)
+        slot["box"].scale = 1.12
+        slot["box"].update()
+
+    def approach_reset(slot=None):
+        slot = slot or track.get(game.idx)
+        if not slot:
+            return
+        slot["box"].animate_scale = ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+        slot["box"].scale = 1.0
+        slot["box"].update()
+
+    async def gauge_to(value: float):
+        draw_pressure(value)
+        await asyncio.sleep(0.45)
+        draw_pressure(0)
+
+    async def fire_fx(c, reached: int):
+        await gauge_to(reached)
+        flash_box.opacity, flash_box.scale = 1, 1.0
+        gun_box.offset = ft.Offset(0, 0.10)
+        flash_box.update()
+        gun_box.update()
+=== game.py 600-730
+        c["box"].update()
+        await asyncio.sleep(0.5)
+
+    async def eaten_fx(c, reached: int):
+        await gauge_to(reached * 0.55)
+        if c:
+            c["box"].animate_scale = ft.Animation(350, ft.AnimationCurve.EASE_IN)
+            c["box"].scale = 3.2
+            c["box"].update()
+        red_flash.opacity = 0.6
+        red_flash.update()
+        show_banner("YOU WERE EATEN", "bad")
+        await asyncio.sleep(1.7)
+
+    def stop_input():
+        alive["v"] = False
+        page.on_keyboard_event = None
+        live_svc.clear(user.id)
+
+    async def finish():
+        """Save the run, then show the results (estimated max + high scores)."""
+        stop_input()
+        summary = game.summary()
+        result = save_run(user.id, mode, summary)
+        nav.game_results(mode, summary, result)
+
+    async def apply_event(ev: str, idx_before: int):
+        """idx_before = the target that was in front of the gun when the input happened."""
+        reached = game.ladder[idx_before]
+        c = track.get(idx_before)
+        live_svc.add_event(user.id, live_svc.describe(ev, reached, game.target))
+        try:
+            approach_reset(c)
+            if ev in ("hit", "prompt", "recheck"):
+                await fire_fx(c, reached)
+                refresh_hud()
+                if ev == "recheck":
+                    show_banner(f"CONSISTENT! ONE LAST TRY AT {game.target}", "warn")
+                await rotate()                         # row rotates right
+                if ev == "prompt":
+                    show_prompt()                      # wait for UP (shift) or RIGHT (finish)
+                    return
+                if ev == "recheck":
+                    await asyncio.sleep(0.5)
+                    hide_banner()
+                approach_start()
+            elif ev == "shifted":
+                hide_prompt()
+                refresh_hud()
+                show_banner(f"LEVEL {game.level_no}!  TARGETS {TIERS[game.tier_name][0]} - {TIERS[game.tier_name][-1]}", "good")
+                await asyncio.sleep(1.1)
+                hide_banner()
+                approach_start()
+            elif ev == "finish":
+                hide_prompt()
+                show_banner("TRAINING COMPLETE", "good")
+                await asyncio.sleep(1.3)
+                await finish()
+                return
+            elif ev == "win":
+                await fire_fx(c, reached)
+                refresh_hud()
+                await die_fx(c)
+                show_banner("YOU WIN!", "good")
+                await asyncio.sleep(1.6)
+                await finish()
+                return
+            elif ev == "retry":
+                await miss_fx(c, reached)
+                refresh_hud()
+                show_banner("TRY AGAIN", "warn")
+                await asyncio.sleep(0.7)
+                hide_banner()
+                approach_start()
+            elif ev == "need_relax":
+                await miss_fx(c, reached)
+                refresh_hud()
+                draw_timer()
+                show_banner("OUT OF TRIES - RELAX, SLOW BREATH, PRESS LEFT", "good")
+            elif ev == "bonus":
+                refresh_hud()
+                show_banner("+1 AMMO - FINAL TRY!", "warn")
+                await asyncio.sleep(0.9)
+                hide_banner()
+                approach_start()
+            elif ev == "back":
+                await miss_fx(c, reached)
+                refresh_hud()
+                show_banner(f"STEP BACK: HIT {game.target} AGAIN (CONSISTENCY CHECK)", "bad")
+                await rotate()                         # row rotates left
+                await asyncio.sleep(0.5)
+                hide_banner()
+                approach_start()
+            elif ev == "eaten":
+                await eaten_fx(c, reached)
+                refresh_hud()
+                await finish()
+                return
+        except Exception:
+            pass
+        finally:
+            if not game.over:
+                st["busy"] = False
+
+    # ================= input =================
+    def press(name: str):
+        if st["busy"] or game.over or not alive["v"]:
+            return
+        idx_before = game.idx
+        if game.phase == "prompt":
+            action = {"up": game.shift, "right": game.stop_here}.get(name)
+        else:
+            action = {"up": game.fire, "right": game.miss, "left": game.relax}.get(name)
+        if action is None:
+            return
+        ev = action()
+        if ev == "ignored":
+            return
+        if ev == "bonus":
+            hide_banner()
+        st["busy"] = True
+        tasks.append(page.run_task(apply_event, ev, idx_before))
+
+    async def on_key(e):
+        k = str(getattr(e, "key", "")).lower().replace(" ", "")
+        name = KEYMAP.get(k)
+        if name:
+            press(name)
+
+    page.on_keyboard_event = on_key
+
+=== core/game.py
+3:The run is one ladder of targets (cmH2O), shown as a row of monsters: previous | current | next.
+7:Every target: 2 tries, then RELAX (LEFT) for one bonus try.
+8:Hit                  -> the row rotates right to the next target.
+9:Fail everything      -> the row rotates left ONE target (consistency check): hit that one again,
+10:                        then you get ONE last try at the target you missed.
+11:Miss the last try (or fail the check, or fail the very first target) -> the monster eats you.
+13:The result is an estimated max: halfway between the best target you hit below the failed one and
+16:Simulation controls: UP = reached the target (fire), RIGHT = could not reach,
+20:TIERS = {
+24:TRIES = 2                  # tries per target
+32:class Game:
+33:    def __init__(self, tier: str = "T1", attempt_seconds: float = ATTEMPT_SECONDS):
+34:        if tier not in TIERS:
+38:        self.ladder = [t for n in names for t in TIERS[n]]
+39:        self.tier_of = [n for n in names for _ in TIERS[n]]
+40:        self.total = len(self.ladder)
+42:        self.idx = 0                 # position on the ladder
+43:        self.mode = "normal"         # "normal" | "check" (replaying the previous target) | "final" (one last try)
+44:        self._return_to = None       # ladder position to come back to after a consistency check
+55:        self.hit_set = set()         # ladder positions hit at least once
+56:        self.failed_at = None        # target (cmH2O) where the run ended in a failure
+60:    def over(self) -> bool:
+64:    def target(self) -> int:
+65:        return self.ladder[min(self.idx, self.total - 1)]
+68:    def tier_name(self) -> str:
+72:    def level_no(self) -> int:
+76:    def level_pos(self) -> int:
+82:    def level_size(self) -> int:
+86:    def kills(self) -> int:
+90:    def estimate(self):
+91:        """Halfway between the best target hit below the failed one and the failed one."""
+94:        below = [self.ladder[i] for i in self.hit_set if self.ladder[i] < self.failed_at]
+97:    def slots(self):
+98:        """(left, center, right) ladder positions of the three visible monsters; None = empty."""
+104:    def fire(self) -> str:
+105:        """UP: the user reached the target."""
+109:        self.best = max(self.best, self.target)
+111:        self.score += self.target + int(self.time_left)
+114:        if self.mode == "check":                      # consistent: back to the target that was missed
+129:    def miss(self) -> str:
+130:        """RIGHT (or the timer running out): the user could not reach the target."""
+140:            self.idx -= 1                             # the row rotates left: replay the previous target
+154:    def _eaten(self) -> str:
+155:        self.failed_at = self.target
+160:    def relax(self) -> str:
+170:    def shift(self) -> str:
+178:    def stop_here(self) -> str:
+185:    def tick(self, dt: float, paused: bool = False):
+197:    def summary(self) -> dict:
+=== game.py: dpad / keys / instructions
+85:        page.on_keyboard_event = None
+311:    # ---- on-screen D-pad (same inputs as the keyboard arrows) ----
+324:    dpad = ft.Container(
+357:                dpad,
+616:        page.on_keyboard_event = None
+723:    async def on_key(e):
+729:    page.on_keyboard_event = on_key
