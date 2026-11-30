@@ -804,8 +804,8 @@ def game_view(nav, mode: str) -> ft.Control:
                 core_link.active_game = None
                 page.run_task(core_stop)
 
-        async def core_lost():
-            show_banner("CORE DISCONNECTED", "bad")
+        async def core_lost(reason="DISCONNECTED"):
+            show_banner("SENSOR ERROR - CHECK THE CORE" if reason == "SENSOR_FAULT" else "CORE DISCONNECTED", "bad")
             await asyncio.sleep(1.6)
             await leave()
 
@@ -817,8 +817,8 @@ def game_view(nav, mode: str) -> ft.Control:
                 blow.pressure(msg.value, time.monotonic())
             elif isinstance(msg, proto.Breath):
                 blow.breath(msg.direction, msg.peak)
-            elif isinstance(msg, proto.Idle) and msg.reason == "DISCONNECTED":
-                tasks.append(page.run_task(core_lost))
+            elif isinstance(msg, proto.Idle) and msg.reason in ("DISCONNECTED", "SENSOR_FAULT"):
+                tasks.append(page.run_task(core_lost, msg.reason))
 
         async def core_start():
             try:

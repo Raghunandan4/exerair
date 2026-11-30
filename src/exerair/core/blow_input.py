@@ -11,6 +11,7 @@ The game keeps working through press("up" | "right" | "left"); this class decide
 
 RELAX_SECONDS = 2.0        # how long the gentle breath must last
 RELAX_MAX_FRAC = 0.4       # ... and stay at or below this share of the current target
+RELAX_MAX_FLOOR = 8.0      # ... but never demand less than this, so low targets still have a usable window
 RELAX_MIN_CMH2O = 2.0      # ... and above this (it has to be a real breath)
 REARM_BELOW = 2.0          # after a hit, pressure must drop below this before the next hit can count
 GAUGE_STEP = 1.0           # redraw the gauge only when the pressure moved this much
@@ -66,7 +67,7 @@ class BlowInput:
                 self.breath_scored = True
                 self.press("up")
         elif phase == "relax":
-            if RELAX_MIN_CMH2O <= v <= RELAX_MAX_FRAC * self.game.target:
+            if RELAX_MIN_CMH2O <= v <= max(RELAX_MAX_FRAC * self.game.target, RELAX_MAX_FLOOR):
                 self.relax_for += dt
                 if self.relax_for >= RELAX_SECONDS:
                     self.relax_for = 0.0
@@ -85,5 +86,5 @@ class BlowInput:
             return
         if self.is_busy() or self.game.phase != "aim":
             return
-        if peak < self.game.target:
-            self.press("right")
+        # the live stream samples at 10 Hz and can step over a short peak; the core's own peak is exact
+        self.press("up" if peak >= self.game.target else "right")

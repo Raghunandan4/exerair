@@ -115,3 +115,21 @@ def test_prompt_buttons_follow_the_phase():
     g.phase = "aim"
     feed(b, [0])
     assert log["buttons"] == [True, False, True, False]
+
+
+def test_a_hit_the_live_stream_missed_is_still_scored_from_the_core_peak():
+    b, g, log = make("E", 55)
+    feed(b, [10, 30, 20, 5])                 # samples never reached 55
+    b.breath("E", 62.0)                      # but the core measured 62 at 200 Hz
+    assert log["press"] == ["up"]
+
+
+def test_low_targets_still_have_a_usable_relax_window():
+    b, g, log = make("E", 5)
+    g.phase = "relax"
+    feed(b, [5.0] * 25)                      # 40% of 5 is only 2, the floor lets 5 count as gentle
+    assert log["press"] == ["left"]
+    b, g, log = make("E", 5)
+    g.phase = "relax"
+    feed(b, [12.0] * 25)                     # a hard breath is still not gentle
+    assert log["press"] == []
