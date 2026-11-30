@@ -675,7 +675,7 @@ def game_view(nav, mode: str) -> ft.Control:
                 await miss_fx(c, reached)
                 refresh_hud()
                 draw_timer()
-                show_banner("OUT OF TRIES - RELAX, SLOW BREATH, PRESS LEFT", "good")
+                show_banner(relax_msg(), "good")
             elif ev == "bonus":
                 refresh_hud()
                 show_banner("+1 AMMO - FINAL TRY!", "warn")
@@ -727,6 +727,118 @@ def game_view(nav, mode: str) -> ft.Control:
             press(name)
 
     page.on_keyboard_event = on_key
+
+    # ================= real core input (EXERAIR_SOURCE=sim|ble): blowing replaces the D-pad =================
+    core_link = getattr(nav.state, "link", None)
+    core = getattr(core_link, "core", None)
+    relax_msg = lambda: "OUT OF TRIES - RELAX, SLOW BREATH, PRESS LEFT"
+    if core is not None:
+        import time
+
+        from exerair.core import protocol as proto
+        from exerair.core.blow_input import BlowInput
+
+        direction = "I" if mode == "mip" else "E"
+        relax_msg = lambda: "OUT OF TRIES - ONE SLOW, GENTLE BREATH"
+        dpad.visible = False
+
+        def prompt_pill(text, color, name):
+            return ft.Container(
+                padding=ft.Padding.symmetric(vertical=8, horizontal=14),
+                bgcolor=ft.Colors.with_opacity(0.85, DIM),
+                border=ft.Border.all(2, color),
+                border_radius=ft.BorderRadius.all(6),
+                on_click=lambda e: press(name),
+                content=mono(text, 11, color),
+            )
+
+        prompt_btns = ft.Container(
+            left=0, right=0, bottom=10, visible=False,
+            content=ft.Row(
+                [prompt_pill("NEXT LEVEL", BRIGHT, "up"), prompt_pill("FINISH HERE", "#FF8A80", "right")],
+                alignment=ft.MainAxisAlignment.CENTER, spacing=14,
+            ),
+        )
+        stack = viewport.content.controls
+        stack.insert(len(stack) - 1, prompt_btns)      # above the monsters, below the EXIT button
+
+        def show_prompt_buttons(on):
+            prompt_btns.visible = on
+            try:
+                prompt_btns.update()
+            except Exception:
+                pass
+
+        def safe_draw(v):
+            try:
+                draw_pressure(v)
+            except Exception:
+                pass
+
+        async def core_set_target(value):
+            try:
+                await core.set_target(direction, value)
+            except Exception:
+                pass
+
+        async def core_stop():
+            try:
+                await core.stop()
+            except Exception:
+                pass
+
+        blow = BlowInput(
+            direction, game, press=press, draw=safe_draw, is_busy=lambda: st["busy"],
+            set_target=lambda v: tasks.append(page.run_task(core_set_target, v)),
+            show_prompt_buttons=show_prompt_buttons,
+        )
+        token = object()
+        core_link.active_game = token
+        unsubscribe = []
+
+        def core_release():
+            for u in unsubscribe:
+                u()
+            unsubscribe.clear()
+            if getattr(core_link, "active_game", None) is token:
+                core_link.active_game = None
+                page.run_task(core_stop)
+
+        async def core_lost():
+            show_banner("CORE DISCONNECTED", "bad")
+            await asyncio.sleep(1.6)
+            await leave()
+
+        def on_core_message(msg):
+            if not alive["v"]:
+                core_release()
+                return
+            if isinstance(msg, proto.Pressure):
+                blow.pressure(msg.value, time.monotonic())
+            elif isinstance(msg, proto.Breath):
+                blow.breath(msg.direction, msg.peak)
+            elif isinstance(msg, proto.Idle) and msg.reason == "DISCONNECTED":
+                tasks.append(page.run_task(core_lost))
+
+        async def core_start():
+            try:
+                if not core.connected:
+                    raise RuntimeError("core not connected")
+                await core.stop()                       # valves open, idle: also clears a previous session
+                await core.tare()                       # zero the sensor with the mouthpiece open
+                await core.set_target(direction, game.target)
+                await core.train(direction)
+            except Exception as ex:
+                show_banner(f"CORE ERROR: {ex}", "bad")
+                await asyncio.sleep(2.0)
+                await leave()
+                return
+            if not game.over:
+                st["busy"] = False
+
+        st["busy"] = True                               # the clock waits until the core is ready
+        unsubscribe.append(core.subscribe(on_core_message))
+        tasks.append(page.run_task(core_start))
 
     async def ticker():
         try:
