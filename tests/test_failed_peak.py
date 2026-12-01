@@ -34,7 +34,7 @@ def test_repeated_misses_differ():
         assert len(set(seen)) > 5
 
 
-def test_struggle_curve_is_slow_and_stays_under_the_peak():
+def test_struggle_curve_is_a_quick_jolt_that_varies_a_lot():
     from exerair.core.game import struggle_curve
 
     rng = random.Random(5)
@@ -44,10 +44,10 @@ def test_struggle_curve_is_slow_and_stays_under_the_peak():
         values = [v for v, _ in frames]
         assert all(0 <= v <= peak for v in values)
         assert max(values) == peak
-        assert values[-1] == 0                       # the breath gives out at the end
-        assert sum(w for _, w in frames) >= 2.0      # a slow climb, not a jump
-        first_top = values.index(peak)
-        assert values[first_top // 3] < peak * 0.9   # still climbing a third of the way in
+        assert values[-1] == 0                                  # the breath gives out at the end
+        assert 0.4 <= sum(w for _, w in frames) <= 1.4          # a jolt, about a second
+        top = values[values.index(max(values)) - 2: values.index(max(values)) + 3]
+        assert max(top) - min(top) > peak * 0.05                # swinging around, not parked on one number
 
 
 def test_struggle_curve_without_fade_ends_on_the_peak():
