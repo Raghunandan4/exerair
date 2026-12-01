@@ -51,6 +51,31 @@ def failed_peak(target: float, floor: float = 0.0, last=None, rng=None) -> float
     return max(0.5, min(value, target - 0.5))
 
 
+def struggle_curve(target: float, peak: float, fade: bool = True, rng=None) -> list:
+    """Frames (value, seconds) of a simulated failed breath, for the RIGHT key / D-pad.
+
+    A slow climb (1.4 to 2.4 s) that eases off as it nears the top, a few wobbly seconds of straining
+    just under `peak`, one last push that touches `peak`, then (if `fade`) the breath giving out.
+    Every value stays between 0 and `peak`, and the highest one is exactly `peak`.
+    """
+    rng = rng or _rng
+    frames = []
+    rise_s = rng.uniform(1.4, 2.4)
+    n = max(14, int(rise_s / 0.08))
+    for i in range(1, n + 1):
+        x = i / n
+        f = 1 - (1 - x) ** 2.2                                   # quick start, slowing near the top
+        tremor = rng.uniform(-0.025, 0.025) * target * x          # a little shake, more as effort builds
+        frames.append((min(peak, max(0.0, peak * f + tremor)), rise_s / n))
+    for _ in range(rng.randint(5, 9)):                            # straining, not quite there
+        frames.append((max(0.0, peak - rng.uniform(0.01, 0.07) * target), rng.uniform(0.07, 0.12)))
+    frames.append((peak, rng.uniform(0.18, 0.3)))                 # one last push
+    if fade:
+        for f in (0.8, 0.55, 0.3, 0.12, 0.0):                     # out of breath
+            frames.append((peak * f, 0.05))
+    return frames
+
+
 class Game:
     def __init__(self, tier: str = "T1", attempt_seconds: float = ATTEMPT_SECONDS, start_target=None):
         if tier not in TIERS:

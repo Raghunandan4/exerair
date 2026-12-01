@@ -4,7 +4,7 @@ import flet as ft
 
 from exerair.core import monsters as mons
 from exerair.core import sprites as sp
-from exerair.core.game import AMMO_SLOTS, TIERS, Game
+from exerair.core.game import AMMO_SLOTS, TIERS, Game, failed_peak, struggle_curve
 from exerair.services import live as live_svc
 from exerair.services.game import save_run
 
@@ -554,6 +554,20 @@ def game_view(nav, mode: str) -> ft.Control:
         await asyncio.sleep(0.45)
         draw_pressure(0)
 
+    async def struggle_to(target: float):
+        """A miss from RIGHT / the D-pad / the timer: the needle rises slowly, strains just under the
+        target line and gives out. A different peak every time, like a patient trying in vain."""
+        if st.get("live_core"):
+            await asyncio.sleep(0.45)            # a real core is streaming: the gauge already shows the real breath
+            return
+        peak = failed_peak(target, last=st.get("last_miss"))
+        st["last_miss"] = peak
+        for value, wait in struggle_curve(target, peak):
+            if not alive["v"]:
+                return
+            draw_pressure(value)
+            await asyncio.sleep(wait)
+
     async def fire_fx(c, reached: int):
         await gauge_to(reached)
         flash_box.opacity, flash_box.scale = 1, 1.0
@@ -576,7 +590,7 @@ def game_view(nav, mode: str) -> ft.Control:
             c["img"].update()
 
     async def miss_fx(c, reached: int):
-        await gauge_to(reached * 0.55)
+        await struggle_to(reached)
         if c:
             c["box"].animate_scale = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
             c["box"].scale = 1.3
@@ -603,7 +617,7 @@ def game_view(nav, mode: str) -> ft.Control:
         await asyncio.sleep(0.5)
 
     async def eaten_fx(c, reached: int):
-        await gauge_to(reached * 0.55)
+        await struggle_to(reached)
         if c:
             c["box"].animate_scale = ft.Animation(350, ft.AnimationCurve.EASE_IN)
             c["box"].scale = 3.2
@@ -856,6 +870,7 @@ def game_view(nav, mode: str) -> ft.Control:
                 await core.tare()                       # zero the sensor with the mouthpiece open
                 await core.set_target(direction, game.target)
                 await core.train(direction)
+                st["live_core"] = True                  # real pressure from here on: no simulated misses
             except Exception as ex:
                 show_banner(f"CORE ERROR: {ex}", "bad")
                 await asyncio.sleep(2.0)
