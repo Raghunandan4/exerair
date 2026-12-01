@@ -16,6 +16,9 @@ the failed one (hit 75, missed 90 -> ~82.5 cmH2O).
 Simulation controls: UP = reached the target (fire), RIGHT = could not reach,
 LEFT = relaxed breath done (bonus try). At the level prompt: UP = shift to Level 2, RIGHT = finish here.
 """
+import random
+
+_rng = random.Random()
 
 TIERS = {
     "T1": (5, 15, 35, 55, 75),
@@ -27,6 +30,25 @@ ATTEMPT_SECONDS = 8.0      # time allowed per try
 MISS_DAMAGE = 20
 HIT_HEAL = 10
 AMMO_SLOTS = TRIES + 1     # two normal tries plus one relax bonus
+
+
+def failed_peak(target: float, floor: float = 0.0, last=None, rng=None) -> float:
+    """A believable 'tried hard but did not make it' peak for a simulated miss (RIGHT key).
+
+    Lands between 60% and 93% of the target (never below `floor`, e.g. the level already reached),
+    always under the target, and noticeably different from the previous miss (`last`), so repeated
+    misses look like a real person straining rather than one fixed number.
+    """
+    rng = rng or _rng
+    hi = max(target * 0.93, 0.5)
+    lo = min(max(target * 0.60, floor + 1.0), hi - 0.5)
+    gap = max(1.0, target * 0.05)
+    value = rng.uniform(lo, hi)
+    for _ in range(12):
+        if last is None or abs(value - last) >= gap:
+            break
+        value = rng.uniform(lo, hi)
+    return max(0.5, min(value, target - 0.5))
 
 
 class Game:

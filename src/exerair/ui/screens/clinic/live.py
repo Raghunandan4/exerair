@@ -128,7 +128,7 @@ def clinic_live_view(nav, patient):
         )),
         L.card(ft.Column(
             [ft.Row([fact("Rule", "rule"), fact("State", "phase")]),
-             ft.Row([fact("Ammo", "ammo"), fact("Health", "health")]),
+             ft.Row([fact("Attempts", "ammo"), fact("Health", "health")]),
              ft.Row([fact("Score", "score"), fact("Mode", "mode")])],
             spacing=14,
         )),

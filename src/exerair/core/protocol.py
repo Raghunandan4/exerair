@@ -122,6 +122,22 @@ class CalTimeout:
 
 
 @dataclass(frozen=True)
+class Button:
+    """A D-pad key on the core (firmware 0.2+): BTN,UP,1 = pressed, BTN,UP,0 = released."""
+    name: str                 # UP | DOWN | LEFT | RIGHT
+    pressed: bool
+
+
+BUTTON_NAMES = ("UP", "DOWN", "LEFT", "RIGHT")
+
+
+@dataclass(frozen=True)
+class Buttons:
+    """Reply to BTNS: which D-pad keys are held right now, e.g. BTNS,1000 -> {"UP": True, "DOWN": False, ...}."""
+    held: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Unknown:
     raw: str
 
@@ -152,6 +168,13 @@ def parse_line(line: str):
             return TrainStarted(p[1])
         if k == "TGT":
             return Target(p[1], float(p[2]), int(p[3]))
+        if k == "BTN":
+            return Button(p[1], p[2] == "1")
+        if k == "BTNS":
+            bits = p[1]
+            if len(bits) != len(BUTTON_NAMES) or set(bits) - {"0", "1"}:
+                return Unknown(line)
+            return Buttons({n: b == "1" for n, b in zip(BUTTON_NAMES, bits)})
         if k == "BR":
             return Breath(p[1], float(p[2]), float(p[3]), p[4] == "HIT")
         if k == "CAL":

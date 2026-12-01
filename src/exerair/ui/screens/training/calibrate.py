@@ -1,9 +1,11 @@
 """Before the game: start from the last known maximum, or measure a fresh one with the core."""
 import asyncio
+import random
 
 import flet as ft
 
 from exerair.core import protocol as proto
+from exerair.core.game import failed_peak
 from exerair.core.start import start_for
 from exerair.services.calibration import previous_max, save_calibration
 
@@ -206,6 +208,24 @@ def calibrate_view(nav, mode: str) -> ft.Control:
         except Exception:
             pass
 
+    async def struggle(target, floor):
+        """RIGHT: a real-looking attempt that climbs, strains under the target and fades. Never the same twice."""
+        peak = failed_peak(target, floor=floor, last=run.get("last_miss"))
+        run["last_miss"] = peak
+        rise = random.randint(6, 9)
+        for j in range(1, rise + 1):
+            f = 1 - (1 - j / rise) ** 2
+            v = min(peak, max(0.0, peak * f + random.uniform(-0.04, 0.04) * target))
+            set_text(live_txt, f"{v:.0f}")
+            await asyncio.sleep(random.uniform(0.05, 0.08))
+        set_text(live_txt, f"{peak:.0f}")
+        for _ in range(random.randint(2, 4)):
+            await asyncio.sleep(random.uniform(0.08, 0.12))
+            set_text(live_txt, f"{max(0.0, peak - random.uniform(0.01, 0.06) * target):.0f}")
+        await asyncio.sleep(0.1)
+        set_text(live_txt, f"{peak:.0f}")
+        return peak
+
     async def keyed_flow():
         # UP / W = reached this target, RIGHT / D = could not reach it (finish), LEFT / A = skip
         while not keyq.empty():
@@ -223,7 +243,14 @@ def calibrate_view(nav, mode: str) -> ft.Control:
                 paint_step(i, accent)
                 set_text(live_txt, f"{t:.0f}")
             elif k == "right":
+                peak = await struggle(t, reached)
+                if not alive["v"]:
+                    return
                 paint_step(i, "#3A1014")
+                set_text(status_txt, f"Reached {peak:.0f}. Could not make {t:.0f}.")
+                await asyncio.sleep(1.4)
+                if not alive["v"]:
+                    return
                 break
             else:
                 skip()
