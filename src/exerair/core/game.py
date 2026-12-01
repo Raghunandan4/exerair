@@ -54,25 +54,25 @@ def failed_peak(target: float, floor: float = 0.0, last=None, rng=None) -> float
 def struggle_curve(target: float, peak: float, fade: bool = True, rng=None) -> list:
     """Frames (value, seconds) of a simulated failed breath, for the RIGHT key / D-pad.
 
-    A slow climb (1.4 to 2.4 s) that eases off as it nears the top, a few wobbly seconds of straining
-    just under `peak`, one last push that touches `peak`, then (if `fade`) the breath giving out.
-    Every value stays between 0 and `peak`, and the highest one is exactly `peak`.
+    A breath is a jolt, not a slow climb: the reading shoots up in a few big uneven jumps, then
+    jumps around a lot below the target (never settling on one number) while the patient pushes,
+    hits `peak` once, and (if `fade`) collapses. About one second in all. Every value stays between
+    0 and `peak`, and the highest one is exactly `peak`.
     """
     rng = rng or _rng
     frames = []
-    rise_s = rng.uniform(1.4, 2.4)
-    n = max(14, int(rise_s / 0.08))
-    for i in range(1, n + 1):
-        x = i / n
-        f = 1 - (1 - x) ** 2.2                                   # quick start, slowing near the top
-        tremor = rng.uniform(-0.025, 0.025) * target * x          # a little shake, more as effort builds
-        frames.append((min(peak, max(0.0, peak * f + tremor)), rise_s / n))
-    for _ in range(rng.randint(5, 9)):                            # straining, not quite there
-        frames.append((max(0.0, peak - rng.uniform(0.01, 0.07) * target), rng.uniform(0.07, 0.12)))
-    frames.append((peak, rng.uniform(0.18, 0.3)))                 # one last push
+    steps = sorted(rng.uniform(0.15, 0.95) for _ in range(rng.randint(3, 4)))
+    for f in steps:                                               # the jolt: big uneven jumps upward
+        frames.append((peak * f, rng.uniform(0.03, 0.05)))
+    hold = [peak * rng.uniform(0.5, 0.97) for _ in range(rng.randint(5, 8))]
+    hold.insert(rng.randrange(1, len(hold)), peak)                # the best moment lands somewhere in the push
+    for v in hold:                                                # pushing hard: the number swings a lot
+        frames.append((v, rng.uniform(0.05, 0.08)))
     if fade:
-        for f in (0.8, 0.55, 0.3, 0.12, 0.0):                     # out of breath
-            frames.append((peak * f, 0.05))
+        for f in (rng.uniform(0.3, 0.5), rng.uniform(0.05, 0.15), 0.0):   # breath runs out
+            frames.append((peak * f, 0.04))
+    else:
+        frames.append((peak, 0.0))                                # calibration: end on the best value reached
     return frames
 
 
