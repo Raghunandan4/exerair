@@ -5,7 +5,7 @@ import random
 import flet as ft
 
 from exerair.core import protocol as proto
-from exerair.core.game import failed_peak
+from exerair.core.game import failed_peak, struggle_curve
 from exerair.core.start import start_for
 from exerair.services.calibration import previous_max, save_calibration
 
@@ -209,25 +209,35 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             pass
 
     async def struggle(target, floor):
-        """RIGHT: a real-looking attempt that climbs, strains under the target and fades. Never the same twice."""
+        """RIGHT: a slow, real-looking attempt that climbs, strains under the target and stops short.
+        Peaks above what was already reached, never the same twice."""
         peak = failed_peak(target, floor=floor, last=run.get("last_miss"))
         run["last_miss"] = peak
-        rise = random.randint(6, 9)
-        for j in range(1, rise + 1):
-            f = 1 - (1 - j / rise) ** 2
-            v = min(peak, max(0.0, peak * f + random.uniform(-0.04, 0.04) * target))
-            set_text(live_txt, f"{v:.0f}")
-            await asyncio.sleep(random.uniform(0.05, 0.08))
-        set_text(live_txt, f"{peak:.0f}")
-        for _ in range(random.randint(2, 4)):
-            await asyncio.sleep(random.uniform(0.08, 0.12))
-            set_text(live_txt, f"{max(0.0, peak - random.uniform(0.01, 0.06) * target):.0f}")
-        await asyncio.sleep(0.1)
-        set_text(live_txt, f"{peak:.0f}")
+        for value, wait in struggle_curve(target, peak, fade=False):
+            if not alive["v"]:
+                return peak
+            set_text(live_txt, f"{value:.0f}")
+            await asyncio.sleep(wait)
         return peak
+
+    def on_core_button(msg):
+        """The core's own D-pad does the same as the arrow keys."""
+        if alive["v"] and isinstance(msg, getattr(proto, "Button", ())) and msg.pressed:
+            name = {"UP": "up", "RIGHT": "right", "LEFT": "left"}.get(msg.name)
+            if name:
+                keyq.put_nowait(name)
 
     async def keyed_flow():
         # UP / W = reached this target, RIGHT / D = could not reach it (finish), LEFT / A = skip
+        # (the core's D-pad works too)
+        unsubscribe = core.subscribe(on_core_button) if core is not None else None
+        try:
+            await _keyed_flow()
+        finally:
+            if unsubscribe:
+                unsubscribe()
+
+    async def _keyed_flow():
         while not keyq.empty():
             keyq.get_nowait()
         reached = 0.0

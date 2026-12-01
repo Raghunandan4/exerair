@@ -32,3 +32,26 @@ def test_repeated_misses_differ():
             seen.append(round(v))
             last = v
         assert len(set(seen)) > 5
+
+
+def test_struggle_curve_is_slow_and_stays_under_the_peak():
+    from exerair.core.game import struggle_curve
+
+    rng = random.Random(5)
+    for t in ALL_TARGETS:
+        peak = failed_peak(t, rng=rng)
+        frames = struggle_curve(t, peak, rng=rng)
+        values = [v for v, _ in frames]
+        assert all(0 <= v <= peak for v in values)
+        assert max(values) == peak
+        assert values[-1] == 0                       # the breath gives out at the end
+        assert sum(w for _, w in frames) >= 2.0      # a slow climb, not a jump
+        first_top = values.index(peak)
+        assert values[first_top // 3] < peak * 0.9   # still climbing a third of the way in
+
+
+def test_struggle_curve_without_fade_ends_on_the_peak():
+    from exerair.core.game import struggle_curve
+
+    frames = struggle_curve(75, 66.0, fade=False, rng=random.Random(2))
+    assert frames[-1][0] == 66.0
