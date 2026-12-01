@@ -8,6 +8,7 @@ from exerair.core import protocol as proto
 from exerair.core.game import failed_peak, struggle_curve
 from exerair.core.start import start_for
 from exerair.services.calibration import previous_max, save_calibration
+from exerair.ui.components.baseline_gauge import BaselineGauge
 
 BG = ["#0D0204", "#2A0508"]
 MONO = "monospace"
@@ -16,6 +17,7 @@ MUTED = "#C9A0A0"
 MODE_INFO = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
 SOURCE_TEXT = {"calibration": "calibration", "game": "last game"}
 MIN_REAL_BREATH = 3.0          # below this the core saw no real breath
+SIM_MAX_BAND = (60, 70)        # simulation (no sensor yet): UP gives a maximum in this band, cmH2O
 
 
 def mono(text, size=14, color="#FFFFFF", weight=ft.FontWeight.BOLD, **kw):
@@ -110,20 +112,25 @@ def calibrate_view(nav, mode: str) -> ft.Control:
 
     # ---------- the measurement ----------
     target_txt = mono("GET READY", 24, AMBER, text_align=ft.TextAlign.CENTER)
-    live_txt = mono("0", 44, text_align=ft.TextAlign.CENTER)
+    gauge = BaselineGauge(width=320, color=accent, muted=MUTED, font_family=MONO)
     status_txt = mono("Sit upright, mouthpiece sealed.", 12, MUTED, weight=ft.FontWeight.W_600,
                       text_align=ft.TextAlign.CENTER)
     steps = [ft.Container(width=22, height=10, bgcolor="#3A1014", border_radius=ft.BorderRadius.all(2))
              for _ in proto.TARGETS]
+    steps_row = ft.Row(steps, spacing=4, alignment=ft.MainAxisAlignment.CENTER)
+    gauge_card = ft.Container(
+        content=gauge.control, alignment=ft.Alignment.CENTER,
+        padding=ft.Padding.symmetric(vertical=14, horizontal=8),
+        bgcolor=ft.Colors.with_opacity(0.06, "#FFFFFF"), border_radius=ft.BorderRadius.all(16),
+    )
 
     def running_view():
         return ft.Column(
             [
                 mono(f"{label} MAXIMUM", 12, MUTED),
                 target_txt,
-                ft.Row([live_txt, mono("cmH2O", 12, MUTED)], alignment=ft.MainAxisAlignment.CENTER,
-                       vertical_alignment=ft.CrossAxisAlignment.END),
-                ft.Row(steps, spacing=4, alignment=ft.MainAxisAlignment.CENTER),
+                gauge_card,
+                steps_row,
                 status_txt,
                 ft.Container(height=8),
                 button("CANCEL", cancel_calibration, MUTED),
@@ -146,7 +153,7 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             v = max(msg.value if direction == "E" else -msg.value, 0.0)
             if abs(v - run["shown"]) >= 1.0 or (v == 0.0 and run["shown"] != 0.0):
                 run["shown"] = v
-                set_text(live_txt, f"{v:.0f}")
+                gauge.show(v)
         elif isinstance(msg, proto.CalTest) and msg.direction == direction:
             set_text(target_txt, f"{action} TO {msg.target:.0f}")
             set_text(status_txt, "As hard and as fast as you can.")
@@ -209,14 +216,14 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             pass
 
     async def struggle(target, floor):
-        """RIGHT: a slow, real-looking attempt that climbs, strains under the target and stops short.
-        Peaks above what was already reached, never the same twice."""
+        """RIGHT: a weak try. The gauge jolts up, jumps around and stops short of `target`.
+        Never the same twice."""
         peak = failed_peak(target, floor=floor, last=run.get("last_miss"))
         run["last_miss"] = peak
         for value, wait in struggle_curve(target, peak, fade=False):
             if not alive["v"]:
                 return peak
-            set_text(live_txt, f"{value:.0f}")
+            gauge.show(value)
             await asyncio.sleep(wait)
         return peak
 
@@ -228,8 +235,7 @@ def calibrate_view(nav, mode: str) -> ft.Control:
                 keyq.put_nowait(name)
 
     async def keyed_flow():
-        # UP / W = reached this target, RIGHT / D = could not reach it (finish), LEFT / A = skip
-        # (the core's D-pad works too)
+        # keys: arrows or W / D / A, and the core's own D-pad works too
         unsubscribe = core.subscribe(on_core_button) if core is not None else None
         try:
             await _keyed_flow()
@@ -237,40 +243,49 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             if unsubscribe:
                 unsubscribe()
 
-    async def _keyed_flow():
+    def drain_keys():
         while not keyq.empty():
             keyq.get_nowait()
-        reached = 0.0
-        set_text(status_txt, "")
-        for i, t in enumerate(proto.TARGETS):
-            set_text(target_txt, f"{action} TO {t:.0f}")
-            paint_step(i, AMBER)
+
+    async def _keyed_flow():
+        # Simulation until the sensor feeds this page (like the display's Baseline screen):
+        #   UP    = a full-effort breath: the gauge eases up to a random 60-70 cmH2O, saved as the maximum
+        #   RIGHT = a weak try that falls short of that: the reading jumps around and stops short, try again
+        #   LEFT  = skip and use the level tier
+        drain_keys()
+        steps_row.visible = False
+        try:
+            steps_row.update()
+        except Exception:
+            pass
+        set_text(target_txt, f"{action} HARD")
+        set_text(status_txt, "As hard and as fast as you can.")
+        while True:
             k = await keyq.get()
             if not alive["v"]:
                 return
             if k == "up":
-                reached = float(t)
-                paint_step(i, accent)
-                set_text(live_txt, f"{t:.0f}")
-            elif k == "right":
-                peak = await struggle(t, reached)
+                value = float(random.randint(*SIM_MAX_BAND))
+                await gauge.ease_to(value)
                 if not alive["v"]:
                     return
-                paint_step(i, "#3A1014")
-                set_text(status_txt, f"Reached {peak:.0f}. Could not make {t:.0f}.")
-                await asyncio.sleep(1.4)
+                set_text(status_txt, f"Maximum {value:.0f} cmH2O.")
+                await asyncio.sleep(1.2)
                 if not alive["v"]:
                     return
-                break
-            else:
-                skip()
+                start_target = float(start_for(value)[1])
+                save_calibration(user.id, mode, value, start_target)
+                done(value, start_target)
                 return
-        if reached < MIN_REAL_BREATH:
-            show(choice())
+            if k == "right":
+                peak = await struggle(SIM_MAX_BAND[0], 0.0)
+                if not alive["v"]:
+                    return
+                set_text(status_txt, f"Reached {peak:.0f}. Take a breath and try again.")
+                drain_keys()
+                continue
+            skip()
             return
-        start_target = float(start_for(reached)[1])
-        save_calibration(user.id, mode, reached, start_target)
-        done(reached, start_target)
 
     async def calibrate_flow():
         unsubscribe = None
@@ -278,7 +293,8 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             for s in steps:
                 s.bgcolor = "#3A1014"
             set_text(target_txt, "GET READY")
-            set_text(live_txt, "0")
+            gauge.show(0)
+            steps_row.visible = True
             run["shown"] = 0.0
             if not await sensor_ready():
                 await keyed_flow()
