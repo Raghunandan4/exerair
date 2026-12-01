@@ -134,7 +134,7 @@ def intro_view(nav, mode: str) -> ft.Control:
             await asyncio.sleep(0.6)
 
             if alive["v"]:
-                nav.game_menu(mode)
+                nav.calibrate(mode)
         except Exception:
             return
 

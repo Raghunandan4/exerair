@@ -2,7 +2,7 @@ import asyncio
 
 import flet as ft
 
-from exerair.core.source import MockDeviceLink
+from exerair.core.device import make_link
 from exerair.ui.components.core_orb import CoreOrb
 from exerair.ui.theme.profiles import profile_for
 
@@ -27,7 +27,7 @@ def connect_view(nav, mode: str) -> ft.Control:
     accent = p.mip_color if mode == "mip" else p.mep_color
     other = p.mep_color if mode == "mip" else p.mip_color
     if nav.state.link is None:
-        nav.state.link = MockDeviceLink()
+        nav.state.link = make_link()
     link = nav.state.link
     alive = {"v": True}
 
@@ -103,6 +103,8 @@ def connect_view(nav, mode: str) -> ft.Control:
     def apply(state: str, update: bool = True):
         status.value, hint.value = COPY[state](link.name)
         connected = state == "connected"
+        if connected and getattr(link, "warning", ""):
+            hint.value = link.warning
         jump_btn.visible = connected
         not_ready_btn.visible = connected
         if update:
@@ -117,6 +119,10 @@ def connect_view(nav, mode: str) -> ft.Control:
             state = "connected" if ok else "failed"
             orb.set_state(state)
             apply(state)
+            err = getattr(link, "last_error", "")
+            if state == "failed" and err:
+                hint.value = err
+                hint.update()
         except Exception:
             return  # screen was closed while connecting
 

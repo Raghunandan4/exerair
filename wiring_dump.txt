@@ -1,0 +1,321 @@
+=== core/source.py
+import asyncio
+from typing import Protocol
+
+
+class DeviceLink(Protocol):
+    """What the UI needs from the core device. BLE/ESP-NOW code will implement this."""
+
+    name: str
+    connected: bool
+
+    async def connect(self) -> bool: ...
+
+    async def disconnect(self) -> None: ...
+
+
+class MockDeviceLink:
+    """Demo stand-in: connects after a delay, fails on every `fail_every`-th attempt."""
+
+    name = "ExerAir Core (demo)"
+
+    def __init__(self, delay: float = 2.5, fail_every: int = 4):
+        self.delay = delay
+        self.fail_every = fail_every
+        self.attempts = 0
+        self.connected = False
+
+    async def connect(self) -> bool:
+        self.attempts += 1
+        await asyncio.sleep(self.delay)
+        ok = self.fail_every == 0 or self.attempts % self.fail_every != 0
+        self.connected = ok
+        return ok
+
+    async def disconnect(self) -> None:
+        self.connected = False
+=== core/targets.py
+import random
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class DailyProgress:
+    mip_pct: float       # 0..1+ of today's inhale target
+    mep_pct: float
+    best_mip: int        # cmH2O
+    best_mep: int
+    streak_days: int
+
+
+def today_progress(user) -> DailyProgress:
+    """MOCK data, stable per user. Replaced by real session data later."""
+    r = random.Random(user.id)
+    return DailyProgress(
+        mip_pct=round(r.uniform(0.35, 1.0), 2),
+        mep_pct=round(r.uniform(0.2, 0.9), 2),
+        best_mip=r.randint(45, 90),
+        best_mep=r.randint(50, 110),
+        streak_days=r.randint(1, 9),
+    )
+=== training/connect.py
+import asyncio
+
+import flet as ft
+
+from exerair.core.source import MockDeviceLink
+from exerair.ui.components.core_orb import CoreOrb
+from exerair.ui.theme.profiles import profile_for
+
+MODES = {"mip": ("Inhale training", "MIP"), "mep": ("Exhale training", "MEP")}
+
+COPY = {
+    "idle": lambda name: ("Tap the core to connect", "Turn on your ExerAir core and keep it close to your phone."),
+    "connecting": lambda name: ("Looking for your core\u2026", "This usually takes a few seconds."),
+    "connected": lambda name: ("Core connected", f"{name}  \u00b7  ready when you are"),
+    "failed": lambda name: (
+        "Couldn't reach your core",
+        "Check that it is powered on and nearby, then tap the core to try again.",
+    ),
+}
+
+
+def connect_view(nav, mode: str) -> ft.Control:
+    page = nav.page
+    user = nav.state.user
+    p = profile_for(user.age_band, dark=nav.is_dark())
+    title_text, short = MODES[mode]
+    accent = p.mip_color if mode == "mip" else p.mep_color
+    other = p.mep_color if mode == "mip" else p.mip_color
+    if nav.state.link is None:
+        nav.state.link = MockDeviceLink()
+    link = nav.state.link
+    alive = {"v": True}
+
+    def sz(x):
+        return x * p.text_scale
+
+    status = ft.Text(
+        "", size=sz(22), weight=ft.FontWeight.W_800, color=p.header_text, text_align=ft.TextAlign.CENTER
+    )
+    hint = ft.Text(
+        "", size=sz(14), color=ft.Colors.with_opacity(0.85, p.header_text), text_align=ft.TextAlign.CENTER
+    )
+
+    def leave(e=None):
+        alive["v"] = False
+        nav.home()
+
+    def go_intro(e=None):
+        alive["v"] = False
+        nav.session_intro(mode)
+
+    # ---- primary button: shown only while connected; nothing starts until it is pressed ----
+    jump_btn = ft.Container(
+        height=p.button_height + 8,
+        visible=False,
+        scale=1.0,
+        animate_scale=ft.Animation(1100, ft.AnimationCurve.EASE_IN_OUT),
+        border_radius=ft.BorderRadius.all(34),
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT, colors=[accent, other]
+        ),
+        shadow=ft.BoxShadow(
+            spread_radius=1,
+            blur_radius=22,
+            color=ft.Colors.with_opacity(0.55, accent),
+            offset=ft.Offset(0, 6),
+        ),
+        padding=ft.Padding.symmetric(horizontal=14),
+        on_click=go_intro,
+        content=ft.Row(
+            [
+                ft.Container(
+                    width=40,
+                    height=40,
+                    border_radius=ft.BorderRadius.all(20),
+                    bgcolor=ft.Colors.with_opacity(0.25, "#FFFFFF"),
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Icon(ft.Icons.ROCKET_LAUNCH, color="#FFFFFF", size=22),
+                ),
+                ft.Text(
+                    "Level up your breathing game",
+                    size=sz(15),
+                    weight=ft.FontWeight.W_800,
+                    color="#FFFFFF",
+                    text_align=ft.TextAlign.CENTER,
+                    expand=True,
+                ),
+                ft.Icon(ft.Icons.KEYBOARD_DOUBLE_ARROW_RIGHT, color="#FFFFFF", size=24),
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+        ),
+    )
+    not_ready_btn = ft.Container(
+        height=p.button_height,
+        border=ft.Border.all(2, p.header_text),
+        border_radius=ft.BorderRadius.all(28),
+        alignment=ft.Alignment.CENTER,
+        visible=False,
+        content=ft.Text("I'm not ready", size=sz(15), weight=ft.FontWeight.W_700, color=p.header_text),
+    )
+
+    def apply(state: str, update: bool = True):
+        status.value, hint.value = COPY[state](link.name)
+        connected = state == "connected"
+        jump_btn.visible = connected
+        not_ready_btn.visible = connected
+        if update:
+            for ctl in (status, hint, jump_btn, not_ready_btn):
+                ctl.update()
+
+    async def do_connect():
+        try:
+            orb.set_state("connecting")
+            apply("connecting")
+            ok = await link.connect()
+            state = "connected" if ok else "failed"
+            orb.set_state(state)
+            apply(state)
+        except Exception:
+            return  # screen was closed while connecting
+
+    async def do_disconnect():
+        try:
+            await link.disconnect()
+            orb.set_state("idle")
+            apply("idle")
+        except Exception:
+            return
+
+    def on_tap(e):
+        if orb.state in ("idle", "failed"):
+            page.run_task(do_connect)
+
+    orb = CoreOrb(page, accent, on_tap, state="connected" if link.connected else "idle")
+
+    def confirm_disconnect(e=None):
+        def yes(_):
+            page.pop_dialog()
+            page.run_task(do_disconnect)
+
+        def no(_):
+            page.pop_dialog()
+
+        page.show_dialog(
+            ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Disconnect from Core Module?"),
+                content=ft.Text("You will need to tap the core to connect again."),
+                actions=[ft.TextButton("No", on_click=no), ft.TextButton("Yes", on_click=yes)],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+        )
+
+    not_ready_btn.on_click = confirm_disconnect
+    apply(orb.state, update=False)
+
+    async def pulse():
+        """Slow breathing pulse on the main button while it is visible."""
+        big = False
+        try:
+            while alive["v"]:
+                await asyncio.sleep(1.1)
+                if jump_btn.visible:
+                    big = not big
+                    jump_btn.scale = 1.035 if big else 1.0
+                    jump_btn.update()
+        except Exception:
+            return
+
+    page.run_task(pulse)
+
+    header = ft.Row(
+        [
+            ft.IconButton(icon=ft.Icons.ARROW_BACK, icon_color=p.header_text, on_click=leave),
+            ft.Text(title_text, size=sz(24), weight=ft.FontWeight.W_800, color=p.header_text),
+        ]
+    )
+    pill = ft.Container(
+        padding=ft.Padding.symmetric(vertical=6, horizontal=14),
+        border_radius=ft.BorderRadius.all(16),
+        bgcolor=accent,
+        content=ft.Text(
+            f"{short}  \u00b7  {'Breathe in' if mode == 'mip' else 'Breathe out'}",
+            size=sz(12),
+            weight=ft.FontWeight.W_700,
+            color="#FFFFFF",
+        ),
+    )
+
+    body = ft.Column(
+        [
+            header,
+            ft.Container(expand=True),
+            ft.Column(
+                [pill, orb.control, status, hint],
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=14,
+            ),
+            ft.Container(expand=True),
+            jump_btn,
+            not_ready_btn,
+        ],
+        expand=True,
+        spacing=10,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+    if len(p.bg_colors) > 1:
+        bg = {
+            "gradient": ft.LinearGradient(
+                begin=ft.Alignment.TOP_CENTER,
+                end=ft.Alignment.BOTTOM_CENTER,
+                colors=list(p.bg_colors),
+            )
+        }
+    else:
+        bg = {"bgcolor": p.bg_colors[0]}
+    return ft.Container(
+        expand=True,
+        padding=ft.Padding.symmetric(vertical=12, horizontal=20),
+        content=ft.SafeArea(content=body, expand=True),
+        **bg,
+    )
+=== game.py: source / pressure lines
+1:import asyncio
+3:import flet as ft
+5:from exerair.core import monsters as mons
+6:from exerair.core import sprites as sp
+7:from exerair.core.game import AMMO_SLOTS, TIERS, Game
+8:from exerair.services import live as live_svc
+9:from exerair.services.game import save_run
+22:# ---- target track: five slots, only the middle three are visible ----
+23:# rel: -2 off-screen left | -1 previous target | 0 in front of the gun | +1 next target | +2 off-screen right
+42:# title, gauge, value row, target line, time line, divider, level
+70:    """Breath Blaster. UP = reached the target, RIGHT = could not reach, LEFT = relaxed breath."""
+80:        """Gauge full scale follows the current level, so Level 1 targets are not squashed."""
+118:    # ---- the target track: previous | current | next, every monster its own colour ----
+166:        """Moves a monster to its slot relative to the current target (animated)."""
+370:    target_line = ft.Container(
+371:        left=0, right=0, bottom=GAUGE_INNER * game.target / scale_max(), height=3, bgcolor=BRIGHT,
+381:        content=ft.Stack([fill, target_line], width=34, height=GAUGE_INNER),
+383:    target_txt = mono(f"Target {game.target} cmH2O", 10, BRIGHT, text_align=ft.TextAlign.CENTER)
+408:                target_txt,
+483:        target_txt.value = f"Target {game.target} cmH2O"
+484:        target_line.bottom = GAUGE_INNER * game.target / scale_max()
+490:        for c in (ammo_panel, health_panel, info_box, target_txt, target_line, level_txt):
+493:    def draw_pressure(value: float):
+494:        st["pressure"] = value
+519:            "train_mode": mode, "label": label, "start_tier": game.start_tier,
+521:            "ladder": list(game.ladder), "hit": sorted(game.hit_set), "target": game.target,
+525:            "pressure": st.get("pressure", 0), "scale": round(scale_max(), 1),
+551:        draw_pressure(value)
+553:        draw_pressure(0)
+627:        """idx_before = the target that was in front of the gun when the input happened."""
+630:        live_svc.add_event(user.id, live_svc.describe(ev, reached, game.target))
+637:                    show_banner(f"CONSISTENT! ONE LAST TRY AT {game.target}", "warn")
+688:                show_banner(f"STEP BACK: HIT {game.target} AGAIN (CONSISTENCY CHECK)", "bad")
+710:            action = {"up": game.shift, "right": game.stop_here}.get(name)
+=== who creates or passes the source
+src/exerair/ui/screens/training/connect.py:5:from exerair.core.source import MockDeviceLink

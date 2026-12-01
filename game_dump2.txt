@@ -1,0 +1,501 @@
+=== game.py 1-110
+import asyncio
+
+import flet as ft
+
+from exerair.core import monsters as mons
+from exerair.core import sprites as sp
+from exerair.core.game import AMMO_SLOTS, TIERS, Game
+from exerair.services import live as live_svc
+from exerair.services.game import save_run
+
+MONO = "monospace"
+GOLD = "#E8D9A8"
+BRIGHT = "#FFC627"
+PANEL = "#0F0F12"
+EDGE = "#6B5A2B"
+BLOOD = "#B3261E"
+DIM = "#3A1014"
+BG = ["#0D0204", "#2A0508"]
+MODE = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
+KEYMAP = {"arrowup": "up", "arrowright": "right", "arrowleft": "left", "w": "up", "d": "right", "a": "left"}
+
+# ---- target track: five slots, only the middle three are visible ----
+# rel: -2 off-screen left | -1 previous target | 0 in front of the gun | +1 next target | +2 off-screen right
+SPRITE_SCALE = 2.4
+MON_W, MON_H = int(mons.W * SPRITE_SCALE), int(mons.H * SPRITE_SCALE)     # 115 x 153
+POS_X = {-2: -1.7, -1: -0.62, 0: 0.0, 1: 0.62, 2: 1.7}
+POS_Y = {-2: 0.0, -1: 0.0, 0: -0.05, 1: 0.0, 2: 0.0}
+SCALE = {-2: 0.5, -1: 0.62, 0: 1.0, 1: 0.62, 2: 0.5}
+OPACITY = {-2: 0.0, -1: 0.9, 0: 1.0, 1: 0.9, 2: 0.0}
+ROTATE_MS = 450
+
+# ---- layout budget (logical px). Designed for a normal iPhone in landscape ----
+MIN_SCREEN_H = 320
+PAD_V = 4
+GAP = 6
+BAR_H = 46
+PANEL_W = 128
+PANEL_PAD = 8
+PANEL_SPACING = 4
+GAUGE_H = 84
+GAUGE_INNER = GAUGE_H - 4
+# title, gauge, value row, target line, time line, divider, level
+PANEL_ROWS = (14, GAUGE_H, 22, 14, 12, 2, 18)
+
+
+def panel_height() -> int:
+    return sum(PANEL_ROWS) + PANEL_SPACING * (len(PANEL_ROWS) - 1) + 2 * PANEL_PAD + 4
+
+
+def mono(text, size=14, color="#FFFFFF", weight=ft.FontWeight.BOLD, **kw):
+    return ft.Text(text, size=size, color=color, weight=weight, font_family=MONO, **kw)
+
+
+def sprite_image(name: str, variant: str = "normal") -> ft.Image:
+    s = sp.get(name, variant)
+    return ft.Image(
+        src=s.b64,
+        width=s.width,
+        height=s.height,
+        filter_quality=ft.FilterQuality.NONE,
+        gapless_playback=True,
+    )
+
+
+def fill_overlay(content, alignment) -> ft.Container:
+    return ft.Container(left=0, right=0, top=0, bottom=0, alignment=alignment, content=content)
+
+
+def game_view(nav, mode: str) -> ft.Control:
+    """Breath Blaster. UP = reached the target, RIGHT = could not reach, LEFT = relaxed breath."""
+    page = nav.page
+    user = nav.state.user
+    label, short, accent = MODE[mode]
+    game = Game(nav.state.tier)
+    alive = {"v": True}
+    tasks = []
+    st = {"busy": False}
+
+    def scale_max() -> float:
+        """Gauge full scale follows the current level, so Level 1 targets are not squashed."""
+        return max(TIERS[game.tier_name]) * 1.05
+
+    def stop_all():
+        alive["v"] = False
+        page.on_keyboard_event = None
+        live_svc.clear(user.id)
+        for t in tasks:
+            try:
+                t.cancel()
+            except Exception:
+                pass
+
+    async def leave(e=None):
+        """Exit training: stop everything, back to the game menu (run is not scored)."""
+        stop_all()
+        await asyncio.sleep(0.05)
+        try:
+            nav.game_menu(mode)
+        except Exception as ex:
+            nav.toast(f"Couldn't exit training: {ex}")
+
+    # ================= scene =================
+    scene = ft.Container(
+        left=0, right=0, top=0, bottom=0,
+        content=ft.Image(
+            src=sp.get("scene").b64,
+            fit=ft.BoxFit.COVER,
+            expand=True,
+            filter_quality=ft.FilterQuality.NONE,
+        ),
+=== game.py 300-485
+    info_box = ft.Container(right=6, top=10, content=info_txt)
+    exit_btn = ft.Container(
+        left=6,
+        top=10,
+        padding=ft.Padding.symmetric(vertical=5, horizontal=10),
+        bgcolor=ft.Colors.with_opacity(0.75, "#1A0A0C"),
+        border=ft.Border.all(2, "#B3121B"),
+        on_click=leave,
+        content=ft.Row([ft.Icon(ft.Icons.CLOSE, color="#FF5E5E", size=14), mono("EXIT TRAINING", 10)], spacing=5),
+    )
+
+    # ---- on-screen D-pad (same inputs as the keyboard arrows) ----
+    def key(icon, name=None):
+        return ft.Container(
+            width=30,
+            height=30,
+            bgcolor=ft.Colors.with_opacity(0.75, DIM),
+            border=ft.Border.all(1, EDGE),
+            border_radius=ft.BorderRadius.all(4),
+            alignment=ft.Alignment.CENTER,
+            on_click=make_click(name) if name else None,
+            content=ft.Icon(icon, size=16, color="#FFFFFF") if icon else None,
+        )
+
+    dpad = ft.Container(
+        right=6,
+        bottom=6,
+        content=ft.Column(
+            [
+                mono("UP fire", 8, BRIGHT),
+                mono("RIGHT can't", 8, "#FF8A80"),
+                mono("LEFT relax", 8, "#7CFFB2"),
+                ft.Row([ft.Container(width=30, height=30), key(ft.Icons.KEYBOARD_ARROW_UP, "up"), ft.Container(width=30, height=30)], spacing=2),
+                ft.Row([key(ft.Icons.KEYBOARD_ARROW_LEFT, "left"), key(None), key(ft.Icons.KEYBOARD_ARROW_RIGHT, "right")], spacing=2),
+            ],
+            spacing=2,
+            horizontal_alignment=ft.CrossAxisAlignment.END,
+        ),
+    )
+
+    viewport = ft.Container(
+        expand=True,
+        border=ft.Border.all(2, EDGE),
+        border_radius=ft.BorderRadius.all(6),
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=ft.Stack(
+            [
+                scene,
+                *torches,
+                layer,
+                fill_overlay(gun_box, ft.Alignment(0, 1.0)),
+                fill_overlay(flash_box, ft.Alignment(0, 0.12)),
+                red_flash,
+                timer_bar,
+                banner_overlay,
+                prompt_overlay,
+                info_box,
+                dpad,
+                exit_btn,  # last, so nothing sits on top of it
+            ],
+            expand=True,
+        ),
+    )
+
+    # ================= right panel: Breath Pressure =================
+    num = mono("0", 18)
+    fill = ft.Container(
+        left=0, right=0, bottom=0, height=0, bgcolor=BLOOD,
+        animate=ft.Animation(120, ft.AnimationCurve.LINEAR),
+    )
+    target_line = ft.Container(
+        left=0, right=0, bottom=GAUGE_INNER * game.target / scale_max(), height=3, bgcolor=BRIGHT,
+        animate_position=ft.Animation(300, ft.AnimationCurve.EASE_OUT),
+    )
+    gauge = ft.Container(
+        width=38,
+        height=GAUGE_H,
+        border=ft.Border.all(2, GOLD),
+        border_radius=ft.BorderRadius.all(8),
+        bgcolor="#2A0A10",
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=ft.Stack([fill, target_line], width=34, height=GAUGE_INNER),
+    )
+    target_txt = mono(f"Target {game.target} cmH2O", 10, BRIGHT, text_align=ft.TextAlign.CENTER)
+    time_txt = mono(f"Time {game.time_left:.1f}s", 9, GOLD, text_align=ft.TextAlign.CENTER)
+    level_txt = mono("", 13)
+    gauge_col = ft.Column(
+        [
+            ft.Row([gauge], alignment=ft.MainAxisAlignment.CENTER),
+            ft.Row(
+                [num, mono("cmH2O", 9, GOLD)],
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.END,
+                spacing=4,
+            ),
+        ],
+        spacing=PANEL_SPACING,
+    )
+    panel = ft.Container(
+        width=PANEL_W,
+        padding=PANEL_PAD,
+        bgcolor=PANEL,
+        border=ft.Border.all(2, EDGE),
+        border_radius=ft.BorderRadius.all(6),
+        content=ft.Column(
+            [
+                mono("Breath Pressure", 11, GOLD, text_align=ft.TextAlign.CENTER),
+                gauge_col,
+                target_txt,
+                time_txt,
+                ft.Container(height=2, bgcolor=EDGE),
+                ft.Row([level_txt], alignment=ft.MainAxisAlignment.CENTER),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=PANEL_SPACING,
+            scroll=ft.ScrollMode.AUTO,   # safety net only; the layout budget keeps it visible
+        ),
+    )
+
+    # ================= bottom bar: health + ammo =================
+    hearts = [ft.Icon(ft.Icons.FAVORITE, color=BLOOD, size=12) for _ in range(5)]
+    health_txt = mono("100%", 14)
+    health_panel = ft.Container(
+        expand=True,
+        padding=ft.Padding.symmetric(vertical=4, horizontal=10),
+        bgcolor=PANEL,
+        border=ft.Border.all(2, EDGE),
+        border_radius=ft.BorderRadius.all(6),
+        content=ft.Row(
+            [
+                ft.Icon(ft.Icons.FAVORITE, color=BLOOD, size=26),
+                ft.Column([mono("Health", 10, GOLD), health_txt], spacing=0),
+                ft.Row(hearts, spacing=2),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def bullet():
+        return ft.Container(
+            width=6,
+            height=18,
+            bgcolor="#3A3320",
+            border_radius=ft.BorderRadius(top_left=3, top_right=3, bottom_left=0, bottom_right=0),
+        )
+
+    bullets = [bullet() for _ in range(AMMO_SLOTS)]
+    ammo_txt = mono("", 14)
+    ammo_panel = ft.Container(
+        expand=True,
+        padding=ft.Padding.symmetric(vertical=4, horizontal=10),
+        bgcolor=PANEL,
+        border=ft.Border.all(2, EDGE),
+        border_radius=ft.BorderRadius.all(6),
+        content=ft.Row(
+            [bullet(), ft.Column([mono("Ammo", 10, GOLD), ammo_txt], spacing=0), ft.Row(bullets, spacing=4)],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+    bottom_bar = ft.Row([health_panel, ammo_panel], spacing=GAP, height=BAR_H)
+
+    # ================= HUD updates =================
+    def paint_hud():
+        """Sets every HUD control from the game state (no update calls)."""
+        for i, b in enumerate(bullets):
+            if i < game.ammo:
+                if game.bonus:
+                    b.bgcolor = "#3DDC84"          # relax bonus try
+                elif game.mode == "final":
+                    b.bgcolor = "#FF5E3A"          # the one last try
+                else:
+                    b.bgcolor = "#E0B04A"
+            else:
+                b.bgcolor = "#3A3320"
+        ammo_txt.value = f"{game.ammo}/{AMMO_SLOTS}"
+        on = (game.health + 19) // 20
+        for i, h in enumerate(hearts):
+            h.icon = ft.Icons.FAVORITE if i < on else ft.Icons.FAVORITE_BORDER
+        health_txt.value = f"{game.health}%"
+        tag = {"check": "CHECK  ", "final": "LAST TRY  "}.get(game.mode, "")
+        info_txt.value = f"{tag}LEVEL {game.level_no}   SCORE {game.score}"
+        target_txt.value = f"Target {game.target} cmH2O"
+        target_line.bottom = GAUGE_INNER * game.target / scale_max()
+        level_txt.value = f"Lv{game.level_no}: {game.level_pos}/{game.level_size}"
+=== game.py 730-end
+
+    async def ticker():
+        try:
+            await asyncio.sleep(0.4)
+            approach_start()
+            while alive["v"]:
+                await asyncio.sleep(0.1)
+                if game.over:
+                    return
+                paused = st["busy"]
+                idx_before = game.idx
+                ev = game.tick(0.1, paused=paused)
+                if not paused:
+                    draw_timer()
+                    st["n"] = st.get("n", 0) + 1
+                    if st["n"] % 5 == 0:
+                        push()
+                if ev:
+                    st["busy"] = True
+                    tasks.append(page.run_task(apply_event, ev, idx_before))
+        except Exception:
+            return
+
+    async def flicker():
+        try:
+            a, b = sp.get("flame_a").b64, sp.get("flame_b").b64
+            flip = False
+            while alive["v"]:
+                await asyncio.sleep(0.22)
+                flip = not flip
+                torch_l.src, torch_r.src = (b, a) if flip else (a, b)
+                torch_l.update()
+                torch_r.update()
+        except Exception:
+            return
+
+    tasks.append(page.run_task(ticker))
+    tasks.append(page.run_task(flicker))
+
+    body = ft.Column(
+        [ft.Row([viewport, panel], expand=True, spacing=GAP), bottom_bar],
+        expand=True,
+        spacing=GAP,
+        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+    )
+    return ft.Container(
+        expand=True,
+        gradient=ft.LinearGradient(begin=ft.Alignment.TOP_CENTER, end=ft.Alignment.BOTTOM_CENTER, colors=BG),
+        padding=ft.Padding.symmetric(vertical=PAD_V, horizontal=8),
+        content=ft.SafeArea(content=body, expand=True),
+    )
+=== core/game.py 1-31 and 100-200
+"""Breath Blaster rules (no UI, no Flet). Same logic can run on the phone and on the ESP32-S3.
+
+The run is one ladder of targets (cmH2O), shown as a row of monsters: previous | current | next.
+Level 1 = tier T1 (5 15 35 55 75), Level 2 = tier T2 (90 120 150 175 190).
+Starting on T1 continues into T2 after a prompt; starting on T2 stays on T2.
+
+Every target: 2 tries, then RELAX (LEFT) for one bonus try.
+Hit                  -> the row rotates right to the next target.
+Fail everything      -> the row rotates left ONE target (consistency check): hit that one again,
+                        then you get ONE last try at the target you missed.
+Miss the last try (or fail the check, or fail the very first target) -> the monster eats you.
+
+The result is an estimated max: halfway between the best target you hit below the failed one and
+the failed one (hit 75, missed 90 -> ~82.5 cmH2O).
+
+Simulation controls: UP = reached the target (fire), RIGHT = could not reach,
+LEFT = relaxed breath done (bonus try). At the level prompt: UP = shift to Level 2, RIGHT = finish here.
+"""
+
+TIERS = {
+    "T1": (5, 15, 35, 55, 75),
+    "T2": (90, 120, 150, 175, 190),
+}
+TRIES = 2                  # tries per target
+FINAL_TRIES = 1            # the single try after a consistency check
+ATTEMPT_SECONDS = 8.0      # time allowed per try
+MISS_DAMAGE = 20
+HIT_HEAL = 10
+AMMO_SLOTS = TRIES + 1     # two normal tries plus one relax bonus
+
+
+        right = self.idx + 1 if self.idx + 1 < self.total else None
+        return left, min(self.idx, self.total - 1), right
+
+    # ---- inputs: each returns an event name ----
+    def fire(self) -> str:
+        """UP: the user reached the target."""
+        if self.phase != "aim":
+            return "ignored"
+        self.hits += 1
+        self.best = max(self.best, self.target)
+        self.hit_set.add(self.idx)
+        self.score += self.target + int(self.time_left)
+        self.health = min(100, self.health + HIT_HEAL)
+        self.time_left = self.attempt_seconds
+        if self.mode == "check":                      # consistent: back to the target that was missed
+            self.idx = self._return_to
+            self._return_to = None
+            self.mode, self.ammo, self.bonus = "final", FINAL_TRIES, False
+            return "recheck"
+        self.mode, self.ammo, self.bonus = "normal", TRIES, False
+        if self.idx + 1 >= self.total:
+            self.phase = "won"
+            return "win"
+        self.idx += 1
+        if self.tier_of[self.idx] != self.tier_of[self.idx - 1]:
+            self.phase = "prompt"
+            return "prompt"
+        return "hit"
+
+    def miss(self) -> str:
+        """RIGHT (or the timer running out): the user could not reach the target."""
+        if self.phase != "aim":
+            return "ignored"
+        self.ammo -= 1
+        if self.mode == "final":                      # one shot only
+            return self._eaten()
+        if self.bonus:                                # the relax-granted try failed too
+            if self.mode == "check" or self.idx == 0:
+                return self._eaten()
+            self._return_to = self.idx
+            self.idx -= 1                             # the row rotates left: replay the previous target
+            self.mode = "check"
+            self.steps_back += 1
+            self.ammo, self.bonus = TRIES, False
+            self.time_left = self.attempt_seconds
+            self.health = max(20, self.health - MISS_DAMAGE)
+            return "back"
+        self.health = max(20, self.health - MISS_DAMAGE)
+        if self.ammo > 0:
+            self.time_left = self.attempt_seconds
+            return "retry"
+        self.phase = "relax"
+        return "need_relax"
+
+    def _eaten(self) -> str:
+        self.failed_at = self.target
+        self.phase = "eaten"
+        self.health = 0
+        return "eaten"
+
+    def relax(self) -> str:
+        """LEFT: a relaxed breath earns one bonus try."""
+        if self.phase != "relax":
+            return "ignored"
+        self.phase = "aim"
+        self.ammo = 1
+        self.bonus = True
+        self.time_left = self.attempt_seconds
+        return "bonus"
+
+    def shift(self) -> str:
+        """At the level prompt: carry on to the next level."""
+        if self.phase != "prompt":
+            return "ignored"
+        self.phase = "aim"
+        self.time_left = self.attempt_seconds
+        return "shifted"
+
+    def stop_here(self) -> str:
+        """At the level prompt: finish the session now."""
+        if self.phase != "prompt":
+            return "ignored"
+        self.phase = "won"
+        return "finish"
+
+    def tick(self, dt: float, paused: bool = False):
+        """Advance the clock. Returns an event when the timer runs out, else None."""
+        if self.over:
+            return None
+        self.elapsed += dt
+        if paused or self.phase != "aim":
+            return None
+        self.time_left = max(0.0, self.time_left - dt)
+        if self.time_left <= 0:
+            return self.miss()
+        return None
+
+    def summary(self) -> dict:
+        return {
+            "tier": self.start_tier,
+            "score": self.score,
+=== phases, prompt, tick
+20:KEYMAP = {"arrowup": "up", "arrowright": "right", "arrowleft": "left", "w": "up", "d": "right", "a": "left"}
+76:    tasks = []
+87:        for t in tasks:
+288:    def show_prompt():
+294:    def hide_prompt():
+501:        if game.phase == "aim":
+520:            "phase": game.phase, "rule": game.mode, "idx": game.idx, "total": game.total,
+640:                    show_prompt()                      # wait for UP (shift) or RIGHT (finish)
+647:                hide_prompt()
+654:                hide_prompt()
+709:        if game.phase == "prompt":
+721:        tasks.append(page.run_task(apply_event, ev, idx_before))
+725:        name = KEYMAP.get(k)
+741:                ev = game.tick(0.1, paused=paused)
+749:                    tasks.append(page.run_task(apply_event, ev, idx_before))
+766:    tasks.append(page.run_task(ticker))
+767:    tasks.append(page.run_task(flicker))

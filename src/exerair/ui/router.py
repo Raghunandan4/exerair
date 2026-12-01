@@ -15,6 +15,7 @@ from exerair.ui.screens.history.overview import history_view
 from exerair.ui.screens.history.trophies import trophies_view
 from exerair.ui.screens.profile import profile_view
 from exerair.ui.screens.settings import settings_view
+from exerair.ui.screens.training.calibrate import calibrate_view
 from exerair.ui.screens.training.connect import connect_view
 from exerair.ui.screens.training.countdown import countdown_view
 from exerair.ui.screens.training.game import game_view
@@ -115,6 +116,18 @@ class Navigator:
 
     def session_intro(self, mode: str):
         self._go(lambda: intro_view(self, mode))
+
+    def calibrate(self, mode: str):
+        # Before the game: start from the last value or measure a new maximum.
+        # Skips straight to the game menu when there is nothing to offer (no earlier value and no core).
+        from exerair.services.calibration import previous_max
+
+        core = getattr(self.state.link, "core", None)
+        has_core = core is not None and core.connected
+        if not has_core and previous_max(self.state.user.id, mode) is None:
+            self.game_menu(mode)
+            return
+        self._go(lambda: calibrate_view(self, mode))
 
     def game_menu(self, mode: str):
         self._go(lambda: menu_view(self, mode), landscape=True)

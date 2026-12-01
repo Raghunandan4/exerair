@@ -129,6 +129,18 @@ CREATE TABLE IF NOT EXISTS live_events (
 """
 LIVE_EVENTS_IDX_V7 = "CREATE INDEX IF NOT EXISTS idx_live_events_user ON live_events (user_id, id)"
 
+CALIBRATION_V8 = """
+CREATE TABLE IF NOT EXISTS calibrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK (mode IN ('mip', 'mep')),
+    max_cmh2o REAL NOT NULL,
+    start_target REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
+CALIBRATION_IDX_V8 = "CREATE INDEX IF NOT EXISTS idx_calibrations_user ON calibrations (user_id, mode, id)"
+
 # version -> statements. Never edit an old entry; add a new version instead.
 MIGRATIONS = {
     1: [USERS_V1],
@@ -138,6 +150,7 @@ MIGRATIONS = {
     5: [CONSULT_V5, CONSULT_IDX_V5],
     6: [GAME_V6, GAME_IDX_V6],
     7: [CLINIC_V7, CLINIC_REQ_V7, CLINIC_REQ_IDX_V7, CLINIC_LOG_V7, LIVE_STATE_V7, LIVE_EVENTS_V7, LIVE_EVENTS_IDX_V7],
+    8: [CALIBRATION_V8, CALIBRATION_IDX_V8],
 }
 
 

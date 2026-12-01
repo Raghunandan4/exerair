@@ -30,7 +30,7 @@ AMMO_SLOTS = TRIES + 1     # two normal tries plus one relax bonus
 
 
 class Game:
-    def __init__(self, tier: str = "T1", attempt_seconds: float = ATTEMPT_SECONDS):
+    def __init__(self, tier: str = "T1", attempt_seconds: float = ATTEMPT_SECONDS, start_target=None):
         if tier not in TIERS:
             raise ValueError(f"unknown tier {tier!r}")
         names = ["T1", "T2"] if tier == "T1" else ["T2"]
@@ -39,7 +39,7 @@ class Game:
         self.tier_of = [n for n in names for _ in TIERS[n]]
         self.total = len(self.ladder)
         self.attempt_seconds = attempt_seconds
-        self.idx = 0                 # position on the ladder
+        self.idx = self.ladder.index(start_target) if start_target in self.ladder else 0                 # position on the ladder
         self.mode = "normal"         # "normal" | "check" (replaying the previous target) | "final" (one last try)
         self._return_to = None       # ladder position to come back to after a consistency check
         self.ammo = TRIES
