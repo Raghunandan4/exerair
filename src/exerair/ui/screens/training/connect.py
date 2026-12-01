@@ -103,6 +103,8 @@ def connect_view(nav, mode: str) -> ft.Control:
     def apply(state: str, update: bool = True):
         status.value, hint.value = COPY[state](link.name)
         connected = state == "connected"
+        if connected and getattr(link, "warning", ""):
+            hint.value = link.warning
         jump_btn.visible = connected
         not_ready_btn.visible = connected
         if update:

@@ -22,6 +22,13 @@ class CoreDeviceLink:
     def connected(self) -> bool:
         return self.core.connected
 
+    @property
+    def warning(self) -> str:
+        st = self.core.status
+        if self.core.connected and st is not None and not st.sensor_ok:
+            return "Core connected, but its pressure sensor is not responding."
+        return ""
+
     async def connect(self) -> bool:
         if self.core.connected:
             return True

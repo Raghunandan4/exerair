@@ -727,12 +727,15 @@ def game_view(nav, mode: str) -> ft.Control:
             press(name)
 
     page.on_keyboard_event = on_key
+    dpad.visible = False        # keys only: arrows or W A D (UP = reached, RIGHT = could not, LEFT = relaxed)
 
     # ================= real core input (EXERAIR_SOURCE=sim|ble): blowing replaces the D-pad =================
     core_link = getattr(nav.state, "link", None)
     core = getattr(core_link, "core", None)
     relax_msg = lambda: "OUT OF TRIES - RELAX, SLOW BREATH, PRESS LEFT"
-    if core is not None:
+    import os
+
+    if core is not None and os.environ.get("EXERAIR_INPUT", "blow").strip().lower() != "keys":
         import time
 
         from exerair.core import protocol as proto
@@ -825,6 +828,10 @@ def game_view(nav, mode: str) -> ft.Control:
                 if not core.connected:
                     raise RuntimeError("core not connected")
                 await core.stop()                       # valves open, idle: also clears a previous session
+                fresh = await core.ask_status()         # no sensor yet: skip the core silently, keys still work
+                if not fresh.sensor_ok:
+                    st["busy"] = False
+                    return
                 await core.tare()                       # zero the sensor with the mouthpiece open
                 await core.set_target(direction, game.target)
                 await core.train(direction)

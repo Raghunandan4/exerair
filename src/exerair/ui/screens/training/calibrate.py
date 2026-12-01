@@ -99,7 +99,7 @@ def calibrate_view(nav, mode: str) -> ft.Control:
                                 sub=f"first target {target} cmH2O"))
         else:
             items.append(mono("No earlier value yet.", 14, MUTED))
-        if core is not None and core.connected:
+        if True:                                # no core or no sensor: the keys do the measuring
             items.append(button("RECALIBRATE NOW", lambda e: start_calibration(), accent,
                                 sub="the core measures your strongest breath"))
         items.append(button("SKIP, USE THE LEVEL TIER", skip, MUTED))
@@ -180,6 +180,61 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             alignment=ft.MainAxisAlignment.CENTER, expand=True,
         ))
 
+    keyq = asyncio.Queue()
+
+    def on_key(e):
+        k = str(getattr(e, "key", "")).strip().lower()
+        if k in ("arrow up", "w"):
+            keyq.put_nowait("up")
+        elif k in ("arrow right", "d"):
+            keyq.put_nowait("right")
+        elif k in ("arrow left", "a"):
+            keyq.put_nowait("left")
+
+    async def sensor_ready():
+        if core is None or not core.connected:
+            return False
+        try:
+            return bool((await core.ask_status()).sensor_ok)
+        except Exception:
+            return False
+
+    def paint_step(i, color):
+        steps[i].bgcolor = color
+        try:
+            steps[i].update()
+        except Exception:
+            pass
+
+    async def keyed_flow():
+        # UP / W = reached this target, RIGHT / D = could not reach it (finish), LEFT / A = skip
+        while not keyq.empty():
+            keyq.get_nowait()
+        reached = 0.0
+        set_text(status_txt, "")
+        for i, t in enumerate(proto.TARGETS):
+            set_text(target_txt, f"{action} TO {t:.0f}")
+            paint_step(i, AMBER)
+            k = await keyq.get()
+            if not alive["v"]:
+                return
+            if k == "up":
+                reached = float(t)
+                paint_step(i, accent)
+                set_text(live_txt, f"{t:.0f}")
+            elif k == "right":
+                paint_step(i, "#3A1014")
+                break
+            else:
+                skip()
+                return
+        if reached < MIN_REAL_BREATH:
+            show(choice())
+            return
+        start_target = float(start_for(reached)[1])
+        save_calibration(user.id, mode, reached, start_target)
+        done(reached, start_target)
+
     async def calibrate_flow():
         unsubscribe = None
         try:
@@ -188,6 +243,9 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             set_text(target_txt, "GET READY")
             set_text(live_txt, "0")
             run["shown"] = 0.0
+            if not await sensor_ready():
+                await keyed_flow()
+                return
             await core.stop()
             await core.tare()
             unsubscribe = core.subscribe(on_core_message)
@@ -219,6 +277,8 @@ def calibrate_view(nav, mode: str) -> ft.Control:
             run["task"].cancel()
         page.run_task(release_core)
         show(choice())
+
+    page.on_keyboard_event = on_key
 
     # ---------- layout ----------
     stage.content = choice()
