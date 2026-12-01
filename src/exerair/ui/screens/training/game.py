@@ -18,6 +18,8 @@ DIM = "#3A1014"
 BG = ["#0D0204", "#2A0508"]
 MODE = {"mip": ("INHALE", "MIP", "#FF5E3A"), "mep": ("EXHALE", "MEP", "#27E0FF")}
 KEYMAP = {"arrowup": "up", "arrowright": "right", "arrowleft": "left", "w": "up", "d": "right", "a": "left"}
+# the core's D-pad (BTN,<name>,1 over Bluetooth) does the same as the arrow keys
+CORE_BUTTONS = {"UP": "up", "RIGHT": "right", "LEFT": "left"}
 
 # ---- target track: five slots, only the middle three are visible ----
 # rel: -2 off-screen left | -1 previous target | 0 in front of the gun | +1 next target | +2 off-screen right
@@ -728,6 +730,25 @@ def game_view(nav, mode: str) -> ft.Control:
 
     page.on_keyboard_event = on_key
     dpad.visible = False        # keys only: arrows or W A D (UP = reached, RIGHT = could not, LEFT = relaxed)
+
+    # ================= the core's own D-pad (firmware 0.2+): works in every input mode =================
+    _btn_link = getattr(getattr(nav.state, "link", None), "core", None)
+    if _btn_link is not None:
+        from exerair.core import protocol as _proto
+        _btn_unsub = []
+
+        def on_core_button(msg):
+            if not alive["v"]:
+                for u in _btn_unsub:
+                    u()
+                _btn_unsub.clear()
+                return
+            if isinstance(msg, _proto.Button) and msg.pressed:
+                name = CORE_BUTTONS.get(msg.name)
+                if name:
+                    press(name)
+
+        _btn_unsub.append(_btn_link.subscribe(on_core_button))
 
     # ================= real core input (EXERAIR_SOURCE=sim|ble): blowing replaces the D-pad =================
     core_link = getattr(nav.state, "link", None)
